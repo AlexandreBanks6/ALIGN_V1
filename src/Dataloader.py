@@ -21,7 +21,7 @@ MAX_REAL_PARTICIPANTS=0
 #.CSV Header (just fo fixing)
 CSV_HEADER="System Time,Run Time (seconds),Depth Frame #,US Frame #,Landmark,\
 CAM_T_US:,T00,T01,T02,R00,R01,R02,R10,R11,R12,R20,R21,R22,FORCE_RAW:,fr0,fr1,\
-    fr2,fr3,fr4,fr5,fr6,fr7,fr8,fr9,fr10,fr11,FORCE_XYZ:,fx,fy,fz,IMU:,temp,g0,g1,g2,a0,a1,a2\n"
+    fr2,fr3,fr4,fr5,fr6,fr7,fr8,fr9,fr10,fr11,FORCE_XYZ:,fx,fy,fz,IMU:,temp,g0,g1,g2,a0,a1,a2"
 
 class Dataloader:
     def __init__(self,data_root,ignore_bad_files=True,is_phantom=True):
@@ -34,11 +34,9 @@ class Dataloader:
         self.participant_directory=None
         self.participant_num=-1 
 
-        self.csv_data=None
-        
+        self.csv_data=None        
 
     #*******************Data Loading Functions******************
-
     def findParticipant(self,max_participants,bad_file_nums):
 
         if self.ignore_bad_files:
@@ -79,23 +77,62 @@ class Dataloader:
                     return False
             else:
                     return False
+            
+        #Loads in the .csv
+        csv_file=glob(self.participant_directory+'*.csv')[0] 
+        self.csv_data=pd.read_csv(csv_file)
+        if self.csv_data.empty:
+             return False
 
         return True
     
     def readInitSweeps(self,buffer_len=0):
         #Reads in the sweep from pubic bone -> fundus, and right lateral -> left lateral
         #uses buffer_len to grab buffer_len points before we key press the landmark
+        landmark_vec=self.csv_data['Landmark'].to_numpy()
 
-        print(self.csv_data.keys())
+        #Getting translation data (need to add in transformation from tracking appendage to tip)
+        Tx=self.csv_data['T00'].to_numpy()
+        Ty=self.csv_data['T01'].to_numpy()
+        Tz=self.csv_data['T02'].to_numpy()
+
+        Translation_Data=np.ones((Tx.size,3))
+        Translation_Data[:,0]=Tx
+        Translation_Data[:,1]=Ty
+        Translation_Data[:,2]=Tz
+        
+
+        pubic_index=np.where(landmark_vec=='PubicBone')
+        fundus_index=np.where(landmark_vec=='Fundus')
+        rightlateral_index=np.where(landmark_vec=='RightLateral')
+        leftlateral_index=np.where(landmark_vec=='LeftLateral')
+
+        sweep_1=Translation_Data[pubic_index[0][0]-buffer_len:fundus_index[0][0]+buffer_len,:]
+        sweep_2=Translation_Data[rightlateral_index[0][0]-buffer_len:leftlateral_index[0][0]+buffer_len,:]
+        return sweep_1,sweep_2
+    
+    def cleanAndFilter(self,sweep_1,sweep_2):
+        # Get valid rows (no NaNs) for each sweep independently
+        valid_rows_1 = ~np.isnan(sweep_1).any(axis=1)
+        valid_rows_2 = ~np.isnan(sweep_2).any(axis=1)
+
+        # Apply masks
+        sweep_1_clean = sweep_1[valid_rows_1, :]
+        sweep_2_clean = sweep_2[valid_rows_2, :]
+
+        return sweep_1_clean, sweep_2_clean
+                 
+
+        
 
     def fixHeader(self):
         #Issue with header in .csv, we fix it now
         csv_file=glob(self.participant_directory+'*.csv')[0] #Any CSV (assumes only one csv per folder for now)
         temp_out_file=self.participant_directory+'temp.csv'
 
-        with open(csv_file,'r') as in_file, open(temp_out_file,'w') as out_file:
-            reader=csv.reader(csv_file,delimiter=',')
-            writer=csv.writer(out_file,delimiter=',')
+        with open(csv_file,'r') as in_file, open(temp_out_file,'w',newline='') as out_file:
+            reader=csv.reader(in_file)
+            writer=csv.writer(out_file)
             writer.writerow(CSV_HEADER.split(sep=','))
             next(reader)
 
@@ -103,4 +140,5 @@ class Dataloader:
                 writer.writerow(row)
             in_file.close()
             out_file.close()
+        os.remove(csv_file)
         os.rename(temp_out_file,csv_file)

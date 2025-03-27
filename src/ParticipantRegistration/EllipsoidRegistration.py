@@ -23,8 +23,6 @@ class EllipsoidRegistration:
 
         #For now, Concatenating into one dataset
         self.data=np.vstack((sweep1_data,sweep2_data))
-        
-        print("Init")
 
 
     #loss function used to fit ellipse to points through nonlinear opt
@@ -81,6 +79,26 @@ class EllipsoidRegistration:
                     callback=None)
         
         return res
+    
+
+    def plotEllipsoid(self,res):
+
+        #Getting Predicted Ellipsoid 
+        u, v = np.meshgrid(np.linspace(0, np.pi*2, 40), np.linspace(0, np.pi, 20))
+        r = 1.0 / np.sqrt((np.cos(u)/res[0][3])**2 + (((np.sin(u)/res[0][4])**2)*np.sin(v)**2) + ((np.cos(v)/res[0][5])**2))
+        xhat = np.cos(u)*np.sin(v)*r
+        yhat = np.sin(u)*np.sin(v)*r
+        zhat = np.cos(v)*r
+        xhat = xhat + res[0][0]
+        yhat = yhat + res[0][1]
+        zhat = zhat + res[0][2]
+
+        fig = plt.figure()
+        ax = fig.add_subplot(111, projection='3d')
+        ax.scatter(self.data[:,0], self.data[:,1], self.data[:,2], zdir='z', s=20, c='b', rasterized=True)
+        #ax.plot_wireframe(xhat, yhat, zhat, color="r")
+        plt.show()
+
 
 
     

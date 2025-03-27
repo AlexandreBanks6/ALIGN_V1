@@ -7,7 +7,7 @@ DATA_ROOT='E:\\ALIGN_PhantomData\\'
 if __name__=='__main__':
 
     #Init the data loader
-    data_loader_object=Dataloader.Dataloader(DATA_ROOT,ignore_bad_files=False,is_phantom=False)
+    data_loader_object=Dataloader.Dataloader(DATA_ROOT,ignore_bad_files=False,is_phantom=True)
     
     #Loops for participants and increments to that participant using setParticipant
     for i in range(0,Dataloader.MAX_PHANTOM_PARTICIPANTS+1):
