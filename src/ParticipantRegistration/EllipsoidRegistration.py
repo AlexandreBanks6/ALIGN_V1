@@ -1,5 +1,5 @@
 '''
-Description: Methods to fit an ellipse to noisy data coming from moving US probe to four different landmarks over surface of mother's abdomen.
+Description: Class methods to fit an ellipse to noisy data coming from moving US probe to four different landmarks over surface of mother's abdomen.
 Author: Alexandre Banks Gadbois
 Date: March 27th, 2025
 '''
