@@ -17,6 +17,7 @@ MAX_PHANTOM_PARTICIPANTS=57 #The number of the final phantom participant
 
 BAD_REAL_PARTICIPANTS=[]
 MAX_REAL_PARTICIPANTS=0
+APPENDAGE_T_PROBE_TRANSLATION=np.array([0.005,-0.16304,-0.005])
 
 #.CSV Header (just fo fixing)
 CSV_HEADER="System Time,Run Time (seconds),Depth Frame #,US Frame #,Landmark,\
@@ -91,15 +92,15 @@ class Dataloader:
         #uses buffer_len to grab buffer_len points before we key press the landmark
         landmark_vec=self.csv_data['Landmark'].to_numpy()
 
-        #Getting translation data (need to add in transformation from tracking appendage to tip)
         Tx=self.csv_data['T00'].to_numpy()
         Ty=self.csv_data['T01'].to_numpy()
         Tz=self.csv_data['T02'].to_numpy()
 
         Translation_Data=np.ones((Tx.size,3))
-        Translation_Data[:,0]=Tx
-        Translation_Data[:,1]=Ty
-        Translation_Data[:,2]=Tz
+        #Add the translation from tracking appendage to tip of probe
+        Translation_Data[:,0]=Tx+APPENDAGE_T_PROBE_TRANSLATION[0]
+        Translation_Data[:,1]=Ty+APPENDAGE_T_PROBE_TRANSLATION[1]
+        Translation_Data[:,2]=Tz+APPENDAGE_T_PROBE_TRANSLATION[2] 
         
 
         pubic_index=np.where(landmark_vec=='PubicBone')
