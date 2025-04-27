@@ -1,6 +1,11 @@
+#Custom libs
 import Dataloader
 from ParticipantRegistration import Registration
+import utils
+
+#General libs
 import numpy as np
+import cv2
 
 DATA_ROOT='E:\\ALIGN_PhantomData\\'
 
@@ -35,9 +40,34 @@ if __name__=='__main__':
             #ellipsoid_registration_class.plotPolynomialEllipsoid(center,axes,inve)
 
 
-            #*********Fit plane to Sweep 1***********
-            normal, inlier_mask,point_on_plane=ellipsoid_registration_class.fitPlaneToSweep1()
-            ellipsoid_registration_class.displayPlanesFit(normal, inlier_mask,point_on_plane)
+            #*Get initial (static) transform from camera to mother
+            ellipsoid_registration_class.initMotherFrame()
+            #ellipsoid_registration_class.displayPlanesFit()
+
+
+            ###################Reading in Video Frames########################
+            fundus_frame=data_loader_object.findFrame('Fundus','leftIR')
+            #Brighten image for visualization
+            fundus_frame=cv2.convertScaleAbs(fundus_frame,alpha=1,beta=50)
+
+            #Converts the cam_T_mom transform to opencv format
+            rvec,tvec=utils.convertHomoToRvecTvec(ellipsoid_registration_class.cam_T_mom)
+            cv2.drawFrameAxes(fundus_frame,data_loader_object.rightcam_mtx,data_loader_object.rightcam_dst,\
+                              rvec,tvec,0.1,thickness=2)
+            
+            #Now project the sweep1 points onto 2D image plane for display
+            proj_points,_=cv2.projectPoints(ellipsoid_registration_class.sweep1_data,np.eye(3),np.array([0,0,0],dtype='float32'),\
+                                            data_loader_object.leftcam_mtx,data_loader_object.leftcam_dst)
+            
+            #Show the points as green circles
+            for point in proj_points:
+                x,y=int(point[0][0]),int(point[0][1])
+                print('x: '+str(x)+'y: '+str(y))
+                cv2.circle(fundus_frame,(x,y),1,(0,255,0),2)
+
+            if fundus_frame is not None:
+                cv2.imshow('Fundus Frame',fundus_frame)
+                cv2.waitKey(0)
 
 
 

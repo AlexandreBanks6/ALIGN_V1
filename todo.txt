@@ -1,10 +1,5 @@
-[ ] - Constrain the ellipsoid fit
-[ ] - Implement RANSAC for the ellipsoid fitting
-[ ] - Fit surface (not ellipsoid) to sweep points
-[ ] - Implement RANSAC for the surface fitting
-[ ] - Include the point cloud
-     [ ] - Extra relevant point cloud points (within the sweep volume)
-     [ ] - Remove outliers and occlusions in point cloud (from noise)
-     [ ] - Fit to ellipsoid/surface
-[ ] - Try a PCA implementation
-[ ] - Update mother "pose" based on real-time point cloud updates
+[ ] - Implement new mother coordinate system definition
+[ ] - Implement visualization method of coordinate frame (convert to image coordinates and draw lines)
+[ ] - Extract point clouds and remove occlusions
+[ ] - Modify and train PULSE model
+

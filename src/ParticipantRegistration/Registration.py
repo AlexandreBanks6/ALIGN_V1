@@ -8,6 +8,7 @@ import numpy as np
 import numpy.linalg as linalg
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
+import utils
 
 #Library for automatic differentiation
 import jax.numpy as jnp
@@ -73,6 +74,11 @@ class Registration:
                                               min_samples=round(num_points*ransac_min_sample_percentage),
                                               max_trials=ransac_max_trials,
                                               random_state=0) 
+        
+        #Define class vars
+        self.cam_T_mom=np.eye(4)
+        self.inlier_mask_sweep1=None
+        self.point_on_plane1=None #Randome point on the plane from sweep1
 
 
     
@@ -82,7 +88,13 @@ class Registration:
 
     ###########My Own Context-Aware Registration Method
     '''
-    Steps:
+    Method 1 Steps:
+    1) (x-axis) Fit vertical plane to pelvis->fundus sweep (plane 1) with RANSAC => gives normal vector 
+    2) (y-axis) Use inlier points closest to start/end, define vector from pelvis-> fundus
+    3) (z-axis) Cross product of x and y defined above
+    4) Define origin as pelvis point (inlier)
+
+    Method 2 Steps:
     1) (init x-axis) Fit vertical plane to pelvis->fundus sweep (plane 1) => with RANSAC => gives normal vector 
     2) (z-axis) Define an axis from the center of start/end points of sweep 1 
     projected on plan 1 to highest point of sweep (midpoint) projected on plane
@@ -96,26 +108,74 @@ class Registration:
     Define x-axis to be line 2, in direction from right lateral->left lateral (start -> end of sweep 2).
     '''
     
+    def initMotherFrame(self,method=1):
+        
+        if method==1:
+            x_axis=self.fitPlaneToSweep1() #Step 1
+            y_axis, origin=self.defineYCoordinate(x_axis) #Step 2
+            z_axis=np.cross(x_axis, y_axis) #Step 3
+            z_axis /= np.linalg.norm(z_axis)
 
-    #Step 1: Fit plane to sweep 1 with RANSAC
+
+            
+        elif method==2:
+            print('Method 2 not defined yet')
+        else:
+            print('Not a valid method')
+
+        #Formulate as homogeneous transform
+        self.cam_T_mom[0:3,0]=x_axis
+        self.cam_T_mom[0:3,1]=y_axis
+        self.cam_T_mom[0:3,2]=z_axis
+        self.cam_T_mom[0:3,3]=origin
+
+
+
+    ####Method 1###
+    #Fit plan to pelvis->fundus sweep (step 1)
     def fitPlaneToSweep1(self):
         '''
         Returns:
         plane_normal: unit normal vector of the plane
         inlier_mask: boolean array of inliers
+        point_on_plane: any point on the plane
         '''
         self.ransac_plane_obj.fit(self.sweep1_data,np.zeros(self.sweep1_data.shape[0])) #y here is not used, we have general equation for plane
-        inlier_mask=self.ransac_plane_obj.inlier_mask_
+        self.inlier_mask_sweep1=self.ransac_plane_obj.inlier_mask_
         normal=self.ransac_plane_obj.estimator_.coef_
         normal=normal/np.linalg.norm(normal)
-        point_on_plane=self.sweep1_data[inlier_mask].mean(axis=0)
-        print('Inlier Mask')
-        print(inlier_mask)
+        self.point_on_plane1=self.sweep1_data[self.inlier_mask_sweep1].mean(axis=0)
 
-        return normal, inlier_mask,point_on_plane
+        return normal
+
+    #Step 2
+    def defineYCoordinate(self,normal):
+        '''
+        y_axis=unit y axis of mother coordinate assignment
+        '''
+
+        #Points in pelvis->fundus sweep
+        inlier_points=self.sweep1_data[self.inlier_mask_sweep1]
+        pelvis_point=inlier_points[0,:]
+        fundus_point=inlier_points[-1,:]
+
+        #Project point to the plane to make sure it is orthogonal to normal
+        pelvis_point=utils.projectPointOnPlane(normal,self.point_on_plane1,pelvis_point)
+        fundus_point=utils.projectPointOnPlane(normal,self.point_on_plane1,fundus_point)
+
+        y_axis=fundus_point-pelvis_point
+        y_axis=y_axis/np.linalg.norm(y_axis)
+        return y_axis,pelvis_point
+    
 
 
+
+    
+    
+    
     ########Nonlinear Ellipsoid Fit
+    
+    
     #loss function used to fit ellipsoid to points through nonlinear opt
     #based on: https://jekel.me/2021/A-better-way-to-fit-Ellipsoids/
     def nonlinearLossJekel(self,g):
@@ -248,41 +308,57 @@ class Registration:
     #**************************************Display Methods**************************************
     
     #Displays the planes that we are fitting to the points
-    def displayPlanesFit(self,normal,inlier_mask,point_on_plane):
+    def displayPlanesFit(self):
         fig=plt.figure()
         ax = fig.add_subplot(111, projection='3d')
 
         #Show inlier and outlier points
-        inlier_points=self.sweep1_data[inlier_mask]
-        outlier_points=self.sweep1_data[~inlier_mask]
+        inlier_points=self.sweep1_data[self.inlier_mask_sweep1]
+        outlier_points=self.sweep1_data[~self.inlier_mask_sweep1]
         
 
         #Define plane for display
         d=self.ransac_plane_obj.estimator_.intercept_ #This scalar value
 
         plane_size = 0.25  # adjust if needed
-        xlim = (point_on_plane[0] - plane_size, point_on_plane[0] + plane_size)
-        ylim = (point_on_plane[1] - plane_size, point_on_plane[1] + plane_size)
+        xlim = (self.point_on_plane1[0] - plane_size, self.point_on_plane1[0] + plane_size)
+        ylim = (self.point_on_plane1[1] - plane_size, self.point_on_plane1[1] + plane_size)
 
         #Define the x,y coordinates of the plane
         xx, yy = np.meshgrid(np.linspace(*xlim, num=10),
                          np.linspace(*ylim, num=10))
         
         # Solve for z using plane equation: ax + by + cz + d = 0 => z = (-a*x - b*y - d)/c
-
-        a, b, c = normal
+        a, b, c = self.cam_T_mom[:3,0]
         if abs(c) > 1e-10:
             zz = (-a * xx - b * yy - d) / c
         else:
             print("[Warning] Plane normal too close to vertical, cannot solve for z.")
 
-        #Displaying
+        #Displaying the sweep and the fit plane
         ax.scatter(inlier_points[:, 0], inlier_points[:, 1], inlier_points[:, 2], color='blue', s=5, label='Inlier Sweep 1 Points')
         ax.scatter(outlier_points[:, 0], outlier_points[:, 1], outlier_points[:, 2], color='red', s=5, label='Outlier Sweep 1 Points')
         ax.plot_surface(xx, yy, zz, alpha=0.5, color='orange', label='Fitted Plane')
-        #Draw normal
-        ax.quiver(point_on_plane[0], point_on_plane[1], point_on_plane[2], normal[0], normal[1], normal[2],
-              length=10, color='red', label='Plane Normal')
+
+        #Drawing the coordinate frame
+
+        # Extract the origin of the coordinate frame
+        origin = self.cam_T_mom[:3, 3]
+
+        # Extract the direction vectors for the axes
+        x_axis = self.cam_T_mom[:3, 0]
+        #y_axis = self.cam_T_mom[:3, 1]
+        #z_axis = self.cam_T_mom[:3, 2]
+
+
+        ax.quiver(origin[0], origin[1], origin[2], x_axis[0], x_axis[1], x_axis[2],
+              length=10, color='red', label='X-axis')
+        
+        #ax.quiver(origin[0], origin[1], origin[2], y_axis[0], y_axis[1], y_axis[2],
+             # length=10, color='green', label='Y-axis')
+        
+        #ax.quiver(origin[0], origin[1], origin[2], z_axis[0], z_axis[1], z_axis[2],
+              #length=10, color='blue', label='Z-axis')
         
         ax.set_xlabel('X')
         ax.set_ylabel('Y')

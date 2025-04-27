@@ -1,5 +1,5 @@
 import Dataloader
-from ParticipantRegistration import EllipsoidRegistration
+from ParticipantRegistration import Registration
 
 DATA_ROOT='E:\\ALIGN_PhantomData\\'
 
