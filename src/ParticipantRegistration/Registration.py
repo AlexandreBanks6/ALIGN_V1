@@ -16,17 +16,104 @@ from jax import random
 
 from scipy.optimize import fmin_bfgs
 
+#Libraries for fitting plane and ransac
+from sklearn.linear_model import RANSACRegressor
+from sklearn.base import BaseEstimator, RegressorMixin
 
-class EllipsoidRegistration:
 
-    def __init__(self,sweep1_data,sweep2_data):
+
+
+#Class to define a linear model of a plane such that a*x+b*y+c*z+d=0
+class PlaneModel(BaseEstimator,RegressorMixin):
+    #Funtion to fit to plane
+    def fit(self,X,y=None):
+        #Calculates point centroid and makes points relative to it
+        centroid=X.mean(axis=0)
+        X_centered=X-centroid
+        _,_,v=np.linalg.svd(X_centered)
+        normal=v[-1] #We getthe normal vectors
+        normal= normal / np.linalg.norm(normal) #Normalize vectors
+        #Intercept coefficient
+        d=-centroid.dot(normal)
+        self.coef_=normal
+        self.intercept_=d
+        return self
+    
+    def predict(self,X):
+        #Distance from plane
+        return X@self.coef_+self.intercept_
+    
+    def score(self, X, y=None):
+        # Mean squared error of distances to the plane (lower is better), that's why we multiply by -1. RANSAC tries to maximizes this value
+        distances = self.predict(X)
+        return -np.mean(distances**2)
+    
+
+
+
+
+class Registration:
+
+    def __init__(self,sweep1_data,sweep2_data,ransac_res_threshold=0.004,ransac_min_sample_percentage=0.5,ransac_max_trials=1000):
         #sweep1_data=sweep from pubic bone to fundus
         #sweep2_data=sweep from right lateral to left lateral
 
         #For now, Concatenating into one dataset
         self.data=np.vstack((sweep1_data,sweep2_data))
 
-    #*******************************Data Fitting Methods*********************************
+        self.sweep1_data=sweep1_data
+        self.sweep2_data=sweep2_data
+
+        #RANSAC regressor used to fit plane to points
+
+        num_points=self.sweep1_data.shape[0]
+        np.random.seed(0) #Sets this for repeatability
+        self.ransac_plane_obj=RANSACRegressor(estimator=PlaneModel(),
+                                              residual_threshold=ransac_res_threshold,
+                                              min_samples=round(num_points*ransac_min_sample_percentage),
+                                              max_trials=ransac_max_trials,
+                                              random_state=0) 
+
+
+    
+
+
+    #*******************************Init Registration Methods*********************************
+
+    ###########My Own Context-Aware Registration Method
+    '''
+    Steps:
+    1) (init x-axis) Fit vertical plane to pelvis->fundus sweep (plane 1) => with RANSAC => gives normal vector 
+    2) (z-axis) Define an axis from the center of start/end points of sweep 1 
+    projected on plan 1 to highest point of sweep (midpoint) projected on plane
+    3) (init y-axis) Take cross product of z-axis and init x-axis
+    4) refine init x-axis and init y-axis: project sweep 1 and swwep 2 onto plane defined by
+    init x-axis and init y-axis. Fit two lines to the 2 sweeps on plane 2. Lines constrained 
+    to be normal to each other.
+    5) (x-axis y-axis) 
+    Use above lines to re-defined x/y-axes:
+    Define y-axis to be line 1, in direction from pelvis->fundus (start -> end of sweep 1).
+    Define x-axis to be line 2, in direction from right lateral->left lateral (start -> end of sweep 2).
+    '''
+    
+
+    #Step 1: Fit plane to sweep 1 with RANSAC
+    def fitPlaneToSweep1(self):
+        '''
+        Returns:
+        plane_normal: unit normal vector of the plane
+        inlier_mask: boolean array of inliers
+        '''
+        self.ransac_plane_obj.fit(self.sweep1_data,np.zeros(self.sweep1_data.shape[0])) #y here is not used, we have general equation for plane
+        inlier_mask=self.ransac_plane_obj.inlier_mask_
+        normal=self.ransac_plane_obj.estimator_.coef_
+        normal=normal/np.linalg.norm(normal)
+        point_on_plane=self.sweep1_data[inlier_mask].mean(axis=0)
+        print('Inlier Mask')
+        print(inlier_mask)
+
+        return normal, inlier_mask,point_on_plane
+
 
     ########Nonlinear Ellipsoid Fit
     #loss function used to fit ellipsoid to points through nonlinear opt
@@ -54,7 +141,7 @@ class EllipsoidRegistration:
         
         return mse
     
-    def jekelOptimizationFit(self):
+    def jekelOptimizationEllipsoidFit(self):
         #Seeds the randome key
         key=random.PRNGKey(0)
         
@@ -153,11 +240,61 @@ class EllipsoidRegistration:
         rotation=np.linalg.inv(ec) #inverse is actually the transpose here
 
         return (center,axes,rotation)
-    
+
+
 
 
 
     #**************************************Display Methods**************************************
+    
+    #Displays the planes that we are fitting to the points
+    def displayPlanesFit(self,normal,inlier_mask,point_on_plane):
+        fig=plt.figure()
+        ax = fig.add_subplot(111, projection='3d')
+
+        #Show inlier and outlier points
+        inlier_points=self.sweep1_data[inlier_mask]
+        outlier_points=self.sweep1_data[~inlier_mask]
+        
+
+        #Define plane for display
+        d=self.ransac_plane_obj.estimator_.intercept_ #This scalar value
+
+        plane_size = 0.25  # adjust if needed
+        xlim = (point_on_plane[0] - plane_size, point_on_plane[0] + plane_size)
+        ylim = (point_on_plane[1] - plane_size, point_on_plane[1] + plane_size)
+
+        #Define the x,y coordinates of the plane
+        xx, yy = np.meshgrid(np.linspace(*xlim, num=10),
+                         np.linspace(*ylim, num=10))
+        
+        # Solve for z using plane equation: ax + by + cz + d = 0 => z = (-a*x - b*y - d)/c
+
+        a, b, c = normal
+        if abs(c) > 1e-10:
+            zz = (-a * xx - b * yy - d) / c
+        else:
+            print("[Warning] Plane normal too close to vertical, cannot solve for z.")
+
+        #Displaying
+        ax.scatter(inlier_points[:, 0], inlier_points[:, 1], inlier_points[:, 2], color='blue', s=5, label='Inlier Sweep 1 Points')
+        ax.scatter(outlier_points[:, 0], outlier_points[:, 1], outlier_points[:, 2], color='red', s=5, label='Outlier Sweep 1 Points')
+        ax.plot_surface(xx, yy, zz, alpha=0.5, color='orange', label='Fitted Plane')
+        #Draw normal
+        ax.quiver(point_on_plane[0], point_on_plane[1], point_on_plane[2], normal[0], normal[1], normal[2],
+              length=10, color='red', label='Plane Normal')
+        
+        ax.set_xlabel('X')
+        ax.set_ylabel('Y')
+        ax.set_zlabel('Z')
+        ax.set_title('Sweep 1 and Fitted Plane')
+        ax.legend()
+        plt.show()
+
+
+
+    
+    
     def plotStandardEllipsoid(self,coefs):
 
         #Getting Predicted Ellipsoid 

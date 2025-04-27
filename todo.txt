@@ -1,5 +1,7 @@
+[ ] - Constrain the ellipsoid fit
+[ ] - Implement RANSAC for the ellipsoid fitting
 [ ] - Fit surface (not ellipsoid) to sweep points
-[ ] - Implement RANSAC for the ellipsoid and surface fitting
+[ ] - Implement RANSAC for the surface fitting
 [ ] - Include the point cloud
      [ ] - Extra relevant point cloud points (within the sweep volume)
      [ ] - Remove outliers and occlusions in point cloud (from noise)

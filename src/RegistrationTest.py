@@ -1,5 +1,5 @@
 import Dataloader
-from ParticipantRegistration import EllipsoidRegistration
+from ParticipantRegistration import Registration
 import numpy as np
 
 DATA_ROOT='E:\\ALIGN_PhantomData\\'
@@ -22,17 +22,22 @@ if __name__=='__main__':
             sweep1,sweep2=data_loader_object.cleanAndFilter(sweep1,sweep2)
 
             #Init the ellipsoid registration class with the sweep data
-            ellipsoid_registration_class=EllipsoidRegistration.EllipsoidRegistration(sweep1,sweep2)
+            ellipsoid_registration_class=Registration.Registration(sweep1,sweep2)
             
             #********Nonlinear Optimization to Fit Ellipsoid*******
-            #ellipsoid_params=ellipsoid_registration_class.jekelOptimizationFit()
+            #ellipsoid_params=ellipsoid_registration_class.jekelOptimizationEllipsoidFit()
             #ellipsoid_params=ellipsoid_params[0]
             #Shows the fit
             #ellipsoid_registration_class.plotEllipsoid(ellipsoid_params)
 
             #*********Fit Ellipsoid Using Polynomial Method************
-            center,axes,inve=ellipsoid_registration_class.polynomialEllipsoidFit()
-            ellipsoid_registration_class.plotPolynomialEllipsoid(center,axes,inve)
+            #center,axes,inve=ellipsoid_registration_class.polynomialEllipsoidFit()
+            #ellipsoid_registration_class.plotPolynomialEllipsoid(center,axes,inve)
+
+
+            #*********Fit plane to Sweep 1***********
+            normal, inlier_mask,point_on_plane=ellipsoid_registration_class.fitPlaneToSweep1()
+            ellipsoid_registration_class.displayPlanesFit(normal, inlier_mask,point_on_plane)
 
 
 
