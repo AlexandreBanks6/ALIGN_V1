@@ -18,10 +18,32 @@ from jax import random
 from scipy.optimize import fmin_bfgs
 
 #Libraries for fitting plane and ransac
-from sklearn.linear_model import RANSACRegressor
+from sklearn.linear_model import RANSACRegressor,HuberRegressor
 from sklearn.base import BaseEstimator, RegressorMixin
 
+from numpy import array, diag, dot, maximum, empty, repeat, ones, sum
+from numpy.linalg import inv
 
+
+def IRLS(y, X, maxiter, w_init = 1, d = 0.0001, tolerance = 0.001):
+	n,p = X.shape
+	delta = array( repeat(d, n) ).reshape(1,n)
+	w = repeat(1, n)
+	W = diag( w )
+	B = dot( inv( X.T.dot(W).dot(X) ), 
+			 ( X.T.dot(W).dot(y) ) )
+	for _ in range(maxiter):
+		_B = B
+		_w = abs(y - X.dot(B)).T
+		w = float(1)/maximum( delta, _w )
+		W = diag( w[0] )
+		B = dot( inv( X.T.dot(W).dot(X) ), 
+				 ( X.T.dot(W).dot(y) ) )
+		tol = sum( abs( B - _B ) ) 
+		print("Tolerance = %s" % tol)
+		if tol < tolerance:
+			return B
+	return B
 
 
 #Class to define a linear model of a plane such that a*x+b*y+c*z+d=0
@@ -48,14 +70,11 @@ class PlaneModel(BaseEstimator,RegressorMixin):
         # Mean squared error of distances to the plane (lower is better), that's why we multiply by -1. RANSAC tries to maximizes this value
         distances = self.predict(X)
         return -np.mean(distances**2)
-    
-
-
 
 
 class Registration:
 
-    def __init__(self,sweep1_data,sweep2_data,ransac_res_threshold=0.004,ransac_min_sample_percentage=0.5,ransac_max_trials=1000):
+    def __init__(self,sweep1_data,sweep2_data,ransac_res_threshold=0.01,ransac_min_sample_percentage=0.35,ransac_max_trials=1000):
         #sweep1_data=sweep from pubic bone to fundus
         #sweep2_data=sweep from right lateral to left lateral
 
@@ -73,7 +92,7 @@ class Registration:
                                               residual_threshold=ransac_res_threshold,
                                               min_samples=round(num_points*ransac_min_sample_percentage),
                                               max_trials=ransac_max_trials,
-                                              random_state=0) 
+                                              random_state=42) 
         
         #Define class vars
         self.cam_T_mom=np.eye(4)
@@ -112,14 +131,23 @@ class Registration:
         
         if method==1:
             x_axis=self.fitPlaneToSweep1() #Step 1
+            x_axis=self.constrainNormalToLeft(x_axis)
             y_axis, origin=self.defineYCoordinate(x_axis) #Step 2
             z_axis=np.cross(x_axis, y_axis) #Step 3
             z_axis /= np.linalg.norm(z_axis)
 
+            #Orthogonalize y-axis
+            y_axis=np.cross(z_axis,x_axis)
+
+            #Orthogonalize x-axis
+            #x_axis=np.cross(y_axis,z_axis)            
+        elif method==2:
+            #See method 2 above
+            x_axis=self.fitPlaneToSweep1() #Step 1
 
             
-        elif method==2:
-            print('Method 2 not defined yet')
+
+            
         else:
             print('Not a valid method')
 
@@ -129,9 +157,10 @@ class Registration:
         self.cam_T_mom[0:3,2]=z_axis
         self.cam_T_mom[0:3,3]=origin
 
+        #Orthogonalize homogeneous transform
+        self.cam_T_mom=utils.EnforceOrthogonalityNumpy_FullTransform(self.cam_T_mom)
 
-
-    ####Method 1###
+    ####Method 1 Functions###
     #Fit plan to pelvis->fundus sweep (step 1)
     def fitPlaneToSweep1(self):
         '''
@@ -144,8 +173,21 @@ class Registration:
         self.inlier_mask_sweep1=self.ransac_plane_obj.inlier_mask_
         normal=self.ransac_plane_obj.estimator_.coef_
         normal=normal/np.linalg.norm(normal)
-        self.point_on_plane1=self.sweep1_data[self.inlier_mask_sweep1].mean(axis=0)
 
+        #Calculate arbitrary point on plane
+        self.point_on_plane1 =self.sweep1_data[self.inlier_mask_sweep1].mean(axis=0)
+        d = self.ransac_plane_obj.estimator_.intercept_
+        a,b,c=normal
+        z=(-a*self.point_on_plane1[0]-b*self.point_on_plane1[1]-d)/c
+        self.point_on_plane1[2]=z
+
+        return normal
+    
+    def constrainNormalToLeft(self,normal):
+        #Checks that normal vector points in same direction as vector from any point in plane to end of sweep 2
+        left_lateral=self.sweep2_data[-5:-1,:].mean(axis=0)
+        right_to_mid_vec=left_lateral-self.point_on_plane1        
+        normal=np.sign(np.dot(normal,right_to_mid_vec))*normal
         return normal
 
     #Step 2
@@ -155,9 +197,17 @@ class Registration:
         '''
 
         #Points in pelvis->fundus sweep
-        inlier_points=self.sweep1_data[self.inlier_mask_sweep1]
-        pelvis_point=inlier_points[0,:]
-        fundus_point=inlier_points[-1,:]
+        #Two methods to find start/end of sweep 1
+
+        #Method 1: Use inliers
+        # inlier_points=self.sweep1_data[self.inlier_mask_sweep1]
+        # pelvis_point=inlier_points[0,:]
+        # fundus_point=inlier_points[-1,:]
+
+        #Method 2: Use average of start/end 10 points (this seems to work more reliably)
+        pelvis_point=self.sweep1_data[0:10,:].mean(axis=0)
+        fundus_point=self.sweep1_data[-10:-1,:].mean(axis=0)
+        
 
         #Project point to the plane to make sure it is orthogonal to normal
         pelvis_point=utils.projectPointOnPlane(normal,self.point_on_plane1,pelvis_point)
@@ -169,7 +219,7 @@ class Registration:
     
 
 
-
+    #####Method 2 Functions####
     
     
     

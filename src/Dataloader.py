@@ -4,6 +4,7 @@ Author: Alexandre Banks Gadbois
 Date: March 27th, 2025
 '''
 
+import utils
 
 import csv
 import os
@@ -11,6 +12,7 @@ import numpy as np
 import pandas as pd
 import cv2
 from glob import glob
+import ffmpeg
 
 #numbers of phantom participants to ignore
 BAD_PHANTOM_PARTICIPANTS=list(range(0,15))+[39,49]
@@ -18,7 +20,7 @@ MAX_PHANTOM_PARTICIPANTS=57 #The number of the final phantom participant
 
 BAD_REAL_PARTICIPANTS=[]
 MAX_REAL_PARTICIPANTS=0
-APPENDAGE_T_PROBE_TRANSLATION=np.array([0.00335,0.16304,0])
+
 
 #.CSV Header (just fo fixing)
 CSV_HEADER="System Time,Run Time (seconds),Depth Frame #,US Frame #,Landmark,\
@@ -37,8 +39,21 @@ class Dataloader:
         self.participant_num=-1 
 
         self.csv_data=None  
-        self.landmark_vec=None    
-        self.leftIR_cap=None  
+        self.landmark_vec=None 
+        self.frame_numbers=None  
+        self.sweep_1=None
+        self.sweep_2=None
+        self.sweep_1_frames=None
+        self.sweep_2_frames=None 
+        #self.leftIR_cap=None  
+        self.buffer_len=0
+
+        #Video Processing Vars
+        self.video_path=None
+        self.video_stream=None
+        self.video_width=None
+        self.video_height=None
+        self.fps=None
 
         #Camera Intrinsics
         self.leftcam_mtx=None
@@ -95,6 +110,9 @@ class Dataloader:
         if self.csv_data.empty:
              return False
         
+        #CSV Important Columns
+        self.frame_numbers=self.csv_data['Depth Frame #'].to_numpy()
+        
         #Reads in the camera calibration parameters for left/right camera:
         #Left Camera
         self.leftcam_mtx=np.eye(3,dtype='float32')
@@ -123,8 +141,25 @@ class Dataloader:
         matching_files = glob(search_pattern)
         if matching_files:
             # Use the first matching file
-            video_path = matching_files[0]
-            self.leftIR_cap=cv2.VideoCapture(video_path)
+            self.video_path = matching_files[0]
+            #self.leftIR_cap=cv2.VideoCapture(video_path)
+            
+            #Open Video with ffmpeg
+            probe=ffmpeg.probe(self.video_path)
+            self.video_stream = next((stream for stream in probe['streams'] if stream['codec_type'] == 'video'),None)
+            if self.video_stream is None:
+                print('IR Video Stream Not Detected')
+                return False
+
+            self.width = int(self.video_stream['width'])
+            self.height = int(self.video_stream['height'])
+
+            r_frame_rate = self.video_stream['r_frame_rate']
+            num, denom = map(int, r_frame_rate.split('/'))
+            self.fps = num / denom
+
+
+        
 
         return True
     
@@ -132,26 +167,48 @@ class Dataloader:
         #Reads in the sweep from pubic bone -> fundus, and right lateral -> left lateral
         #uses buffer_len to grab buffer_len points before we key press the landmark
         self.landmark_vec=self.csv_data['Landmark'].to_numpy()
+        self.buffer_len=buffer_len
 
-        Tx=self.csv_data['T00'].to_numpy()
-        Ty=self.csv_data['T01'].to_numpy()
-        Tz=self.csv_data['T02'].to_numpy()
 
-        Translation_Data=np.ones((Tx.size,3))
-        #Add the translation from tracking appendage to tip of probe
-        Translation_Data[:,0]=Tx+APPENDAGE_T_PROBE_TRANSLATION[0]
-        Translation_Data[:,1]=Ty+APPENDAGE_T_PROBE_TRANSLATION[1]
-        Translation_Data[:,2]=Tz+APPENDAGE_T_PROBE_TRANSLATION[2] 
-        
-
+        #Find indexes of sweeps
         pubic_index=np.where(self.landmark_vec=='PubicBone')
         fundus_index=np.where(self.landmark_vec=='Fundus')
         rightlateral_index=np.where(self.landmark_vec=='RightLateral')
         leftlateral_index=np.where(self.landmark_vec=='LeftLateral')
 
-        sweep_1=Translation_Data[pubic_index[0][0]-buffer_len:fundus_index[0][0]+buffer_len,:]
-        sweep_2=Translation_Data[rightlateral_index[0][0]-buffer_len:leftlateral_index[0][0]+buffer_len,:]
-        return sweep_1,sweep_2
+        #Init Sweeps to be np arrays of index sizes
+        sweep1_list=[]
+        for i in range(((pubic_index[0][0]-buffer_len) if (pubic_index[0][0]-buffer_len)>0 else 0),fundus_index[0][0]+buffer_len):
+            row=self.csv_data.iloc[i].tolist()
+            row=row[6:18]
+            # if np.isnan(row).any():
+            #     row=[np.nan]*len(row)
+            #     sweep1_list.append(row.tolist())
+            # else:
+            row_new = []
+            for val in row:
+                row_new.append(float(val))
+                    
+            cam_T_probeappendage=utils.convertRowToHomo(row_new)
+            cam_T_probetip=cam_T_probeappendage@utils.appendage_T_probetip
+            sweep1_list.append(cam_T_probetip[:3,3].tolist())
+            
+        self.sweep_1=np.array(sweep1_list,dtype='float32')
+
+        sweep2_list=[]
+        for i in range(((rightlateral_index[0][0]-buffer_len) if (rightlateral_index[0][0]-buffer_len)>0 else 0),leftlateral_index[0][0]+buffer_len):
+            row=self.csv_data.iloc[i].to_list()
+            row=row[6:18]
+            cam_T_probeappendage=utils.convertRowToHomo(row)
+            cam_T_probetip=cam_T_probeappendage@utils.appendage_T_probetip
+            sweep2_list.append(cam_T_probetip[:3,3].tolist())
+        self.sweep_2=np.array(sweep2_list,dtype='float32')
+
+        #Find frame numbers corresponding to sweep data
+        self.sweep_1_frames=self.frame_numbers[pubic_index[0][0]-buffer_len:fundus_index[0][0]+buffer_len]
+        self.sweep_2_frames=self.frame_numbers[rightlateral_index[0][0]-buffer_len:leftlateral_index[0][0]+buffer_len]
+
+        return self.sweep_1,self.sweep_2
     
     def cleanAndFilter(self,sweep_1,sweep_2):
         # Get valid rows (no NaNs) for each sweep independently
@@ -159,28 +216,42 @@ class Dataloader:
         valid_rows_2 = ~np.isnan(sweep_2).any(axis=1)
 
         # Apply masks
-        sweep_1_clean = sweep_1[valid_rows_1, :]
-        sweep_2_clean = sweep_2[valid_rows_2, :]
+        self.sweep_1 = sweep_1[valid_rows_1, :]
+        self.sweep_2 = sweep_2[valid_rows_2, :]
 
-        return sweep_1_clean, sweep_2_clean
+        self.sweep_1_frames = self.sweep_1_frames[valid_rows_1]
+        self.sweep_2_frames = self.sweep_2_frames[valid_rows_2]
+
+        return self.sweep_1, self.sweep_2
     
 
-    def findFrame(self,frame_identifier,frame_type='leftIR'):
+    def findFrame(self,frame_identifier,frame_type='leftIR',frame_num=0):
         frame=None
-        if self.leftIR_cap is not None:
-            frame_numbers=self.csv_data['Depth Frame #'].to_numpy()
+        if frame_type=='leftIR':
+
             if frame_identifier=='Fundus': #Display frame associated with when we record fundus
                 fundus_index=np.where(self.landmark_vec=='Fundus')
-                frame_num=frame_numbers[fundus_index[0][0]]
-                self.leftIR_cap.set(cv2.CAP_PROP_POS_FRAMES,frame_num)
-                ret,frame=self.leftIR_cap.read()
-        else:
-             print('Video Capture Object Does Not Exist')
+                frame_num=int(self.frame_numbers[fundus_index[0][0]])
+                frame=self.getFrameLowLevel(frame_num)
+                #self.leftIR_cap.set(cv2.CAP_PROP_POS_FRAMES,frame_num)
+                #ret,frame=self.leftIR_cap.read()
+            if frame_identifier=='index':
+                frame=self.getFrameLowLevel(int(frame_num))
+                #print('Frame Num: '+str(frame_num))
+                #self.leftIR_cap.set(cv2.CAP_PROP_POS_FRAMES,int(frame_num-1))
+                #ret,frame=self.leftIR_cap.read()
+
+
 
         return frame
         
-            
-
+    def getFrameLowLevel(self,frame_num):
+        timestamp=frame_num/self.fps
+        frame_out,_=(ffmpeg.input(self.video_path,ss=timestamp).
+                     output('pipe:',vframes=1,format='rawvideo',pix_fmt='gray').
+                     run(capture_stdout=True,capture_stderr=True))
+        frame=np.frombuffer(frame_out,np.uint8).reshape([self.height,self.width])
+        return frame
         
 
     def fixHeader(self):

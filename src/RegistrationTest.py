@@ -45,10 +45,11 @@ if __name__=='__main__':
             #ellipsoid_registration_class.displayPlanesFit()
 
 
-            ###################Reading in Video Frames########################
+            ###################Displaying Results########################
             fundus_frame=data_loader_object.findFrame('Fundus','leftIR')
             #Brighten image for visualization
             fundus_frame=cv2.convertScaleAbs(fundus_frame,alpha=1,beta=50)
+            fundus_frame=cv2.cvtColor(fundus_frame,cv2.COLOR_GRAY2BGR)
 
             #Converts the cam_T_mom transform to opencv format
             rvec,tvec=utils.convertHomoToRvecTvec(ellipsoid_registration_class.cam_T_mom)
@@ -58,16 +59,43 @@ if __name__=='__main__':
             #Now project the sweep1 points onto 2D image plane for display
             proj_points,_=cv2.projectPoints(ellipsoid_registration_class.sweep1_data,np.eye(3),np.array([0,0,0],dtype='float32'),\
                                             data_loader_object.leftcam_mtx,data_loader_object.leftcam_dst)
-            
+            proj_points_2,_=cv2.projectPoints(ellipsoid_registration_class.sweep2_data,np.eye(3),np.array([0,0,0],dtype='float32'),\
+                                            data_loader_object.leftcam_mtx,data_loader_object.leftcam_dst)
+            #######Uncomment if we want to loop for all the sweep1 points, and display on actual frame
+            # for i in range(0,len(ellipsoid_registration_class.sweep1_data)):
+            #     #Read in current frame
+            #     frame_num=data_loader_object.sweep_1_frames[i]
+            #     curr_frame=data_loader_object.findFrame('index',frame_type='leftIR',frame_num=int(frame_num))
+            #     curr_frame=cv2.convertScaleAbs(curr_frame,alpha=1,beta=50)
+            #     curr_frame=cv2.cvtColor(curr_frame,cv2.COLOR_GRAY2BGR)
+
+
+            #     for point in proj_points[0:i]:
+            #         x,y=int(point[0][0]),int(point[0][1])
+            #         cv2.circle(curr_frame,(x,y),1,(0,255,0),2)
+                
+            #     cv2.imshow('Sweep Frame',curr_frame)
+            #     cv2.waitKey(1)
+
+            #######Uncomment if we want to just show one frame
             #Show the points as green circles
+            i=0
             for point in proj_points:
                 x,y=int(point[0][0]),int(point[0][1])
-                print('x: '+str(x)+'y: '+str(y))
-                cv2.circle(fundus_frame,(x,y),1,(0,255,0),2)
+                if ellipsoid_registration_class.inlier_mask_sweep1[i]==True:
+                    cv2.circle(fundus_frame,(x,y),1,(0,255,0),2)
+                else:
+                    cv2.circle(fundus_frame,(x,y),1,(0,0,255),2)
+                i+=1
+
+            for point in proj_points_2:
+                x,y=int(point[0][0]),int(point[0][1])
+                cv2.circle(fundus_frame,(x,y),1,(255,0,0),2)
+
 
             if fundus_frame is not None:
                 cv2.imshow('Fundus Frame',fundus_frame)
-                cv2.waitKey(0)
+                cv2.waitKey(100)
 
 
 

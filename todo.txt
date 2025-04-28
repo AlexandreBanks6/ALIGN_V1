@@ -1,5 +1,5 @@
 [ ] - Implement new mother coordinate system definition
 [ ] - Implement visualization method of coordinate frame (convert to image coordinates and draw lines)
-[ ] - Extract point clouds and remove occlusions
 [ ] - Modify and train PULSE model
+[ ] - Extract point clouds and remove occlusions
 
