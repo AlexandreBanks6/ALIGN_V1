@@ -64,3 +64,24 @@ def EnforceOrthogonalityNumpy(R):
     R_new=np.column_stack((x_norm,y_norm,z_norm))
 
     return R_new
+
+
+def drawCustomAxes(img, mtx, dist, rvec, tvec, length=0.1, color=(0, 255, 255), thickness=2):
+    # Define axis points in 3D (X, Y, Z axes)
+    axis = np.float32([
+        [0, 0, 0], 
+        [length, 0, 0], 
+        [0, length, 0], 
+        [0, 0, length]
+    ]).reshape(-1, 3)
+    
+    # Project 3D points to image plane
+    imgpts, _ = cv2.projectPoints(axis, rvec, tvec, mtx, dist)
+    imgpts = np.int32(imgpts).reshape(-1, 2)
+    
+    origin = tuple(imgpts[0])
+    cv2.line(img, origin, tuple(imgpts[1]), color, thickness)  # X axis
+    cv2.line(img, origin, tuple(imgpts[2]), color, thickness)  # Y axis
+    cv2.line(img, origin, tuple(imgpts[3]), color, thickness)  # Z axis
+    return img
+
