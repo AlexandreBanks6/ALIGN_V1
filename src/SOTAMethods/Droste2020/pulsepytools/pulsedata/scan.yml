@@ -1,0 +1,21 @@
+gaze_file: gaze.dat
+gaze_synchrone_file: gaze_synchrone.dat
+
+bboxes:
+  image: [427, 66, 1435, 850]
+  text: [1336, 0, 1466, 216]
+  miniframe: [355, 64, 643, 265]
+  watermark: [355, 64, 745, 126]
+  datetime: [1360, 0, 1490, 44]
+  clipboard: [0, 66, 310, 996]
+
+xl_mode_shift:
+  image: 178
+  text: 427
+  miniframe: 178
+  watermark: 178
+  datetime: 427
+
+get_scaled_frame_cfg:
+  sf: 0.5714286
+  color: False

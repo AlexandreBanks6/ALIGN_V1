@@ -1,0 +1,103 @@
+
+measure_types:
+  AC: ACP
+  HC: HCP
+  BPD: HCP
+  Va: HCP
+  Vp: HCP
+  Cereb.: SOB
+  CM: SOB
+  NF: SOB
+  FL: FLP
+  MVP: MVP
+
+BG:
+  offsets: [-150, 10]
+
+key_map:
+  ht:     HEART
+  HS:     HEART_SEQUENCE
+  SQ:     SEQUENCE
+  4c:     4CH
+  ao:     AO
+  pa:     PA
+  3vv:    3VV
+  3vt:    3VT
+  lv:     LVOT
+  rv:     RVOT
+  P:      PLACENTA
+  PA:     PLAC_ANTE
+  PP:     PLAC_POST
+  PL:     PLAC_LEFT
+  PR:     PLAC_RIGHT
+  PF:     PLAC_FUNDAL
+  n:      NOSE_LIPS
+  c:      CORD_INSERT
+  k:      KIDNEY_ANY
+  1k:     KIDNEY
+  kr:     KID_RT
+  kl:     KID_LT
+  kk:     KIDNEYS
+  ka:     KIDNEYS_AXIAL
+  kc:     KIDNEYS_CORONAL
+  SA:     SACRUM
+  x:      CERVIX
+  b:      BLADDER
+  S:      SPINE
+  SS:     SPINE_SAG
+  SC:     SPINE_COR
+  p:      PROFILE
+  fp:     PROFILE_FULL
+  ap:     PROFILE_ANY
+  g:      GENDER
+  boy:    BOY
+  girl:   GIRL
+  ext:    EXTREMITY
+  f:      FEET
+  fs:     FEET_SEQUENCE
+  h:      HANDS
+  a:      ARM
+  SI:     SITUS
+  SIB:    SITUS_BREECH
+  SIC:    SITUS_CEPH
+  H:      HEAD
+  e:      EYES
+  flp:    FLP
+  acp:    ACP
+  hcp:    HCP
+  SOB:    SOB
+  mvp:    MVP
+  exit:   EXIT
+
+parent_map:
+  4CH:              HEART
+  AO:               HEART
+  PA:               HEART
+  3VV:              HEART
+  3VT:              HEART
+  LVOT:             HEART
+  RVOT:             HEART
+  PLAC_ANTE:        PLACENTA
+  PLAC_POST:        PLACENTA
+  PLAC_LEFT:        PLACENTA
+  PLAC_RIGHT:       PLACENTA
+  PLAC_FUNDAL:      PLACENTA
+  KIDNEY:           KIDNEY_ANY
+  KID_RT:           KIDNEY
+  KID_LT:           KIDNEY
+  KIDNEYS:          KIDNEY_ANY
+  KIDNEYS_AXIAL:    KIDNEYS
+  KIDNEYS_CORONAL:  KIDNEYS
+  SPINE_SAG:        SPINE
+  SPINE_COR:        SPINE
+  BOY:              GENDER
+  GIRL:             GENDER
+  FEET:             EXTREMITY
+  HANDS:            EXTREMITY
+  ARM:              EXTREMITY
+  SITUS_BREECH:     SITUS
+  SITUS_CEPH:       SITUS
+  EYES:             HEAD
+  HEART:            SEQUENCE
+  PROFILE:          PROFILE_ANY
+  PROFILE_FULL:     PROFILE_ANY

@@ -1,0 +1,24 @@
+<!DOCTYPE MeshLabDocument>
+<MeshLabProject>
+ <MeshGroup>
+  <MLMesh filename="UsProbe_Ultrasonix_C5-2_60_cl.stl" visible="1" label="UsProbe_Ultrasonix_C5-2_60_cl.stl">
+   <MLMatrix44>
+1 0 0 0 
+0 1 0 0 
+0 0 1 0 
+0 0 0 1 
+</MLMatrix44>
+   <RenderingOption pointSize="3" pointColor="131 149 69 255" solidColor="192 192 192 255" boxColor="234 234 234 255" wireColor="64 64 64 255" wireWidth="1">110001000000000000000110000001011000001010100000010100111011110000001001</RenderingOption>
+  </MLMesh>
+  <MLMesh filename="UsProbe_Ultrasonix_C5-2_60_cl_convex_wip_1.stl" visible="1" label="Convex Hull">
+   <MLMatrix44>
+1 0 0 0 
+0 1 0 0 
+0 0 1 0 
+0 0 0 1 
+</MLMatrix44>
+   <RenderingOption pointSize="3" pointColor="131 149 69 255" solidColor="192 192 192 255" boxColor="234 234 234 255" wireColor="64 64 64 255" wireWidth="1">110001000000000000000110000001011000001010100000010100111011110000001001</RenderingOption>
+  </MLMesh>
+ </MeshGroup>
+ <RasterGroup/>
+</MeshLabProject>

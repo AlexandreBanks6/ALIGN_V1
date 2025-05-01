@@ -1,0 +1,7 @@
+min_seg_len: 90
+max_void_frames: 4
+sf: 4./7
+frame_period: 1
+processing: median
+
+gaze_synchrone_file: gaze_synchrone.dat

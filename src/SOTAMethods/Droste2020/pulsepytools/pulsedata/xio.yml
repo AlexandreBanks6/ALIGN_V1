@@ -1,0 +1,38 @@
+probes:
+  - C15
+  - C29
+exclude_contexts: []
+sync_sources: ['quaternion']
+sync_frame_signal_modulo: 5
+extended_data: True
+min_sync_seg_len: 30  # 1s
+min_signal_len: 100  # Prevent empty signal
+min_signal_dur: 60  # 60s
+# min_frame_signal_len should ideally be longer but dating and growth scans are short
+# TODO: convert min_frame_signal_len and min_signal_overlap to seconds
+min_frame_signal_len: 360  #  60s * 6fps
+min_signal_overlap: 360  # 60s * 6fps
+# scale_sync_thr: "2019-03-26T103804"
+scale_sync_thr: "2019-02-13T000000"
+require_sync_success: True
+exclude_freeze_for_proc: False
+
+sync_shift_scale_cfg:
+  prev_shift_steps: 450  # 15fps * 30s
+  post_shift_steps: 450  # 15fps * 30s
+  shift_step_size: 2
+  min_scale: 0.998
+  max_scale: 1.002
+  n_scale_steps: 101
+  min_cc: 0.1
+  min_margin: 10
+
+shift_scale_cfg:
+  prev_shift_steps: 10
+  post_shift_steps: 50
+  shift_step_size: 1
+  min_scale: 1.0
+  max_scale: 1.0
+  n_scale_steps: 1
+  min_cc: 0.05
+  min_margin: 8

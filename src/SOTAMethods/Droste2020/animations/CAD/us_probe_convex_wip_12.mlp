@@ -1,0 +1,15 @@
+<!DOCTYPE MeshLabDocument>
+<MeshLabProject>
+ <MeshGroup>
+  <MLMesh filename="UsProbe_Ultrasonix_C5-2_60_cl_wip_12.stl" visible="1" label="Merged Mesh">
+   <MLMatrix44>
+1 0 0 0 
+0 1 0 0 
+0 0 1 0 
+0 0 0 1 
+</MLMatrix44>
+   <RenderingOption pointColor="131 149 69 255" wireColor="64 64 64 255" pointSize="3" solidColor="192 192 192 255" boxColor="234 234 234 255" wireWidth="1">100001000000000000000000000001010101000010000000000100011011100000001001</RenderingOption>
+  </MLMesh>
+ </MeshGroup>
+ <RasterGroup/>
+</MeshLabProject>
