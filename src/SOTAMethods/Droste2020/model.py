@@ -1,3 +1,14 @@
+'''
+Made modifications at following lines to make compatible with ALIGN dataset:
+Line 154
+Line 160 
+Line 181
+Line 190
+Line 239
+Line 367
+'''
+
+
 import torch
 from torch import nn
 from torch.nn.parameter import Parameter
@@ -143,16 +154,16 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
                 nn.Linear(rnn_hidden_size, rnn_hidden_size, bias=False),
                 nn.BatchNorm1d(rnn_hidden_size, momentum=bn_momentum),
                 nn.ReLU6(inplace=True),
-                nn.Linear(rnn_hidden_size, 4),
+                nn.Linear(rnn_hidden_size, 7), #Changed to 7 because we are estimating rotation & translation
             ])
             with torch.no_grad():
                 self.post_rot_rnn[-1].bias.zero_()
                 # self.post_rot_rnn[-1].bias[0] = 1
                 self.post_rot_rnn[-1].weight *= 0.01
 
-        rnn_input_channels += 4
+        rnn_input_channels += 7 ###########Changed from 4 to 7#########
         if self.input_q_seq:
-            rnn_input_channels += 4
+            rnn_input_channels += 7  ###########Changed from 4 to 7##############
 
         # self.rnn = nn.GRU(
         #     rnn_input_channels, rnn_hidden_size, num_layers=rnn_layers,
@@ -172,12 +183,18 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
             nn.Linear(rnn_hidden_size, rnn_hidden_size, bias=False),
             nn.BatchNorm1d(rnn_hidden_size, momentum=bn_momentum),
             nn.ReLU6(inplace=True),
-            nn.Linear(rnn_hidden_size, 4),
-        ])
-        self.no_rot = nn.Parameter(
-            torch.tensor([self.quat_sf, 0, 0, 0], dtype=torch.float32),
-            requires_grad=False)
+            nn.Linear(rnn_hidden_size, 7), 
+        ])  ############Modified fc layer to have 7-element output################
 
+
+        #self.no_rot = nn.Parameter(
+         #   torch.tensor([self.quat_sf, 0, 0, 0], dtype=torch.float32),
+          #  requires_grad=False)
+        
+        ##########Modified this biasing term to have 7-parameters#############
+        self.no_pose = nn.Parameter(
+            torch.tensor([self.quat_sf, 0, 0, 0, 0, 0, 0], dtype=torch.float32),requires_grad=False)
+        
         with torch.no_grad():
             self.post_rnn[-1].bias.zero_()
             # self.post_rnn[-1].bias[0] = 1
@@ -220,7 +237,7 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
             # if not rot_seq_input:
             if self.pretrain not in (3, 4):
                 rot_pred = torch.tensor(
-                    [self.quat_sf, 0, 0, 0], dtype=torch.float32)
+                    [self.quat_sf, 0, 0, 0,0,0,0], dtype=torch.float32) #Modified this to be 7-element vector
                 rot_seq_pred = rot_pred.repeat(*x.shape[:2], 1).to(x.device)
 
             if self.pretrain == 3:
@@ -306,7 +323,7 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
             rot_seq_est = torch.stack(
                 [self.post_rot_rnn(rot_est)
                  for rot_est in torch.unbind(rot_seq_est, dim=1)], dim=1)
-            rot_seq_est += self.no_rot.expand((*x.shape[:2], -1)).contiguous()
+            rot_seq_est += self.no_pose.expand((*x.shape[:2], -1)).contiguous()
 
             if not rot_seq_input:
                 if self.est_rot == 'rot':
@@ -317,14 +334,14 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
                         raise NotImplementedError
                 elif self.est_rot == 'q':
                     with torch.no_grad():
-                        q_seq = rot_seq_est.clone().detach()
-                        q_seq /= torch.norm(q_seq, dim=2, keepdim=True)
+                        q_seq = rot_seq_est.clone().detach()                        
+                        q_seq[:, :, :4] /= torch.norm(q_seq[:, :, :4], dim=2, keepdim=True) #Normalize only the quaternion part
                         # TODO: Correct wrong multiplication
-                        prev_q_seq_conj = q_seq.clone()
+                        prev_q_seq_conj = q_seq[:,:,:4].clone() #We only copy over the quaternion part
                         prev_q_seq_conj = torch.cat(
                             [prev_q_seq_conj[:, :1, :],
                              prev_q_seq_conj[:, :-1, :]], dim=1)
-                        prev_q_seq_conj[:, :, 1:] *= -1
+                        prev_q_seq_conj[:, :, 1:] *= -1 #Only multiplying the quaternion part
                         # https://www.mathworks.com/help/aeroblks/quaternionmultiplication.html
                         # t0 = (r0q0−r1q1−r2q2−r3q3)
                         # t1 = (r0q1 + r1q0−r2q3+r3q2)
@@ -348,14 +365,18 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
                         #     prev_q_seq_conj[:, :, 2] * q_seq[:, :, 1] +
                         #     prev_q_seq_conj[:, :, 3] * q_seq[:, :, 0],
                         # ], dim=2)
-                        rot_seq = utils.qmul(
-                            prev_q_seq_conj.view(-1, 4), q_seq.view(-1, 4))\
-                            .view(q_seq.shape)
+                        q_seq_quat = q_seq[:, :, :4] #We now have translation component in q_seq, but we want to modify it so we only do multiplication on quaternion
+                        #prev_q_seq_conj_quat = prev_q_seq_conj[:, :, :4]
+                        rot_seq_quat = utils.qmul(
+                            prev_q_seq_conj.view(-1, 4), q_seq_quat.view(-1, 4))\
+                            .view(q_seq_quat.shape)
+                        #Combine quaternion result with original translation
+                        rot_seq=torch.cat([rot_seq_quat,q_seq[:,:,4:]],dim=2)
                     # rot_seq = rot_seq.detach()
                 else:
                     raise ValueError(f"Unknown est_rot {self.est_rot}.")
 
-        rot_seq[:, :, 1:] *= 1e3
+        rot_seq[:, :, 1:4] *= 1e3 ##########Scale only rotation part#############
 
         im_feat_seq = torch.cat(
             (im_feat_seq, rot_seq), dim=2)
@@ -376,7 +397,7 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
              for im_feat in torch.unbind(im_feat_seq, dim=1)], dim=1)
 
         # rot_seq_pred += rot_seq
-        rot_seq_pred += self.no_rot.expand((*x.shape[:2], -1)).contiguous()
+        rot_seq_pred += self.no_pose.expand((*x.shape[:2], -1)).contiguous()
 
         return rot_seq_pred, dist_seq_pred, rot_seq_est
 
