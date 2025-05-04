@@ -55,6 +55,14 @@ class Dataloader:
         self.video_height=None
         self.fps=None
 
+        #US Video vars
+        self.us_path=None
+        self.us_stream=None
+        self.us_width=None
+        self.us_height=None
+        self.fps=None
+        self.us_frame_count=0
+
         #Camera Intrinsics
         self.leftcam_mtx=None
         self.leftcam_dst=None
@@ -77,7 +85,7 @@ class Dataloader:
              return True
                 
 
-    def setParticipant(self):
+    def setParticipant(self,load_ir=True,load_us=False):
         #Increments filename to the next participant and opens the csv in a pandas frame
         self.participant_num+=1 
 
@@ -108,11 +116,12 @@ class Dataloader:
         csv_file=glob(self.participant_directory+'*.csv')[0] 
         self.csv_data=pd.read_csv(csv_file)
         if self.csv_data.empty:
-             return False
+            return False
         
         #CSV Important Columns
         self.frame_numbers=self.csv_data['Depth Frame #'].to_numpy()
-        
+        self.us_frame_numbers=self.csv_data['US Frame #'].to_numpy()
+    
         #Reads in the camera calibration parameters for left/right camera:
         #Left Camera
         self.leftcam_mtx=np.eye(3,dtype='float32')
@@ -135,29 +144,66 @@ class Dataloader:
         self.rightcam_mtx[1,:]=calib_params[3:6]
         self.rightcam_mtx[2,:]=calib_params[6:9]
         self.rightcam_dst=np.array(calib_params[9:14],dtype='float32')
+    
+        if load_ir:
 
-        #Reads in the left infrared video
-        search_pattern = os.path.join(self.participant_directory, 'irLeftVideo*')
-        matching_files = glob(search_pattern)
-        if matching_files:
-            # Use the first matching file
-            self.video_path = matching_files[0]
-            #self.leftIR_cap=cv2.VideoCapture(video_path)
-            
-            #Open Video with ffmpeg
-            probe=ffmpeg.probe(self.video_path)
-            self.video_stream = next((stream for stream in probe['streams'] if stream['codec_type'] == 'video'),None)
-            if self.video_stream is None:
-                print('IR Video Stream Not Detected')
+            #Reads in the left infrared video
+            search_pattern = os.path.join(self.participant_directory, 'irLeftVideo*')
+            matching_files = glob(search_pattern)
+            if matching_files:
+                # Use the first matching file
+                self.video_path = matching_files[0]
+                #self.leftIR_cap=cv2.VideoCapture(video_path)
+                
+                #Open Video with ffmpeg
+                probe=ffmpeg.probe(self.video_path)
+                self.video_stream = next((stream for stream in probe['streams'] if stream['codec_type'] == 'video'),None)
+                if self.video_stream is None:
+                    print('IR Video Stream Not Detected')
+                    return False
+
+                self.video_width = int(self.video_stream['width'])
+                self.video_height = int(self.video_stream['height'])
+
+                r_frame_rate = self.video_stream['r_frame_rate']
+                num, denom = map(int, r_frame_rate.split('/'))
+                self.fps = num / denom
+            else:
                 return False
+        
+        #Reads in the US video
+        if load_us:
+            search_pattern = os.path.join(self.participant_directory, 'usvideo*')
+            matching_files = glob(search_pattern)
+            if matching_files:
+                self.us_path = matching_files[0]
+                #Open US Video with opencv
+                print(self.us_path)
+                self.us_stream=cv2.VideoCapture(self.us_path)
+                if self.us_stream.isOpened()==False:
+                    return False
+                #Open US Video with ffmpeg
+                # probe=ffmpeg.probe(self.us_path)
+                # self.us_stream = next((stream for stream in probe['streams'] if stream['codec_type'] == 'video'),None)
+                # if self.us_stream is None:
+                #     print('US Video Stream Not Detected')
+                #     return False
 
-            self.width = int(self.video_stream['width'])
-            self.height = int(self.video_stream['height'])
+                # self.us_width = int(self.us_stream['width'])
+                # self.us_height = int(self.us_stream['height'])
 
-            r_frame_rate = self.video_stream['r_frame_rate']
-            num, denom = map(int, r_frame_rate.split('/'))
-            self.fps = num / denom
+                # r_frame_rate = self.us_stream['r_frame_rate']
+                # num, denom = map(int, r_frame_rate.split('/'))
+                # self.us_fps = num / denom
 
+                self.us_frame_count=0 #Initializes the ultrasound frame count
+                #Gets the total # of frames
+                self.us_frame_total = self.us_frame_numbers[-1]
+                print('Total Frames: '+str(self.us_frame_total))
+
+                
+            else:
+                return False
 
         
 
@@ -227,32 +273,48 @@ class Dataloader:
 
     def findFrame(self,frame_identifier,frame_type='leftIR',frame_num=0):
         frame=None
+        last_frame=False
         if frame_type=='leftIR':
 
             if frame_identifier=='Fundus': #Display frame associated with when we record fundus
                 fundus_index=np.where(self.landmark_vec=='Fundus')
                 frame_num=int(self.frame_numbers[fundus_index[0][0]])
-                frame=self.getFrameLowLevel(frame_num)
+                frame=self.getIRFrameLowLevel(frame_num)
                 #self.leftIR_cap.set(cv2.CAP_PROP_POS_FRAMES,frame_num)
                 #ret,frame=self.leftIR_cap.read()
             if frame_identifier=='index':
-                frame=self.getFrameLowLevel(int(frame_num))
+                frame=self.getIRFrameLowLevel(int(frame_num))
                 #print('Frame Num: '+str(frame_num))
                 #self.leftIR_cap.set(cv2.CAP_PROP_POS_FRAMES,int(frame_num-1))
                 #ret,frame=self.leftIR_cap.read()
+        if frame_type=='us':
+            if frame_identifier=='next':
+                frame,success=self.getUSFrameLowLevel(self.us_frame_count)
+                self.us_frame_count+=1
+                if self.us_frame_count>self.us_frame_total or not success:
+                    last_frame=True
 
 
-
-        return frame
+        return frame,last_frame
         
-    def getFrameLowLevel(self,frame_num):
+    def getIRFrameLowLevel(self,frame_num):
         timestamp=frame_num/self.fps
         frame_out,_=(ffmpeg.input(self.video_path,ss=timestamp).
                      output('pipe:',vframes=1,format='rawvideo',pix_fmt='gray').
                      run(capture_stdout=True,capture_stderr=True))
-        frame=np.frombuffer(frame_out,np.uint8).reshape([self.height,self.width])
+        frame=np.frombuffer(frame_out,np.uint8).reshape([self.video_height,self.video_width])
         return frame
-        
+    
+    def getUSFrameLowLevel(self,frame_num):
+        success,frame=self.us_stream.read()
+        # timestamp=frame_num/self.us_fps
+        # print('US timestamp: '+str(timestamp))
+        # frame_out,_=(ffmpeg.input(self.us_path,ss=timestamp).
+        #              output('pipe:',vframes=1,format='rawvideo',pix_fmt='rgb24').
+        #              run(capture_stdout=True,capture_stderr=True))
+        # frame=np.frombuffer(frame_out,np.uint8).reshape([self.us_height,self.us_width,3])
+        return frame,success
+               
 
     def fixHeader(self):
         #Issue with header in .csv, we fix it now

@@ -1,5 +1,6 @@
-[ ] - Implement new mother coordinate system definition
-[ ] - Implement visualization method of coordinate frame (convert to image coordinates and draw lines)
+[x] - Implement new mother coordinate system definition
+[x] - Implement visualization method of coordinate frame (convert to image coordinates and draw lines)
+[ ] - Split ultrasound sequences by creating .yaml with the plane name and start/end frames of the sequence
 [ ] - Modify and train PULSE model
 [ ] - Extract point clouds and remove occlusions
 
