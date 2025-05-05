@@ -85,9 +85,12 @@ class Dataloader:
              return True
                 
 
-    def setParticipant(self,load_ir=True,load_us=False):
+    def setParticipant(self,load_ir=True,load_us=False,participant_num=None):
         #Increments filename to the next participant and opens the csv in a pandas frame
-        self.participant_num+=1 
+        if participant_num is None:
+            self.participant_num+=1 
+        else:
+            self.participant_num=participant_num
 
         if self.is_phantom: #Using phantom data
                 part_exists=self.findParticipant(MAX_PHANTOM_PARTICIPANTS,BAD_PHANTOM_PARTICIPANTS)
