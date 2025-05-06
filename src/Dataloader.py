@@ -16,7 +16,7 @@ import ffmpeg
 
 #numbers of phantom participants to ignore
 BAD_PHANTOM_PARTICIPANTS=list(range(0,15))+[39,49]
-MAX_PHANTOM_PARTICIPANTS=57 #The number of the final phantom participant
+MAX_PHANTOM_PARTICIPANTS=75 #The number of the final phantom participant
 
 BAD_REAL_PARTICIPANTS=[]
 MAX_REAL_PARTICIPANTS=0

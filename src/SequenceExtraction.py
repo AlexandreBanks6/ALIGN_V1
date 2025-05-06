@@ -169,7 +169,7 @@ class SequenceSplitter:
             snowflake_color=self.extractSnowflakeColour(us_frame,verbose=False)
             if snowflake_color != 'na':
                 if self.snowflake_state=='blue' and snowflake_color=='orange': #Just frozen (end frame)
-                    if (frame_num-self.start_frame)<170: #Quick reset, so we keep OG start frame                
+                    if (frame_num-self.start_frame)<93: #Quick reset, so we keep OG start frame                
                         self.start_frame=self.past_start_frame
                         print('**************QUICK RESET EVENT**************')
                     else:
@@ -252,7 +252,7 @@ if __name__=='__main__':
     #Init the data loader
     data_loader_object=Dataloader.Dataloader(DATA_ROOT,ignore_bad_files=False,is_phantom=True)
 
-    for i in range(17,Dataloader.MAX_PHANTOM_PARTICIPANTS+1):
+    for i in range(74,Dataloader.MAX_PHANTOM_PARTICIPANTS+1):
         is_data=data_loader_object.setParticipant(load_ir=False,load_us=True,participant_num=i) #Increments participant
         if is_data:
             #Participant we are analyzing
