@@ -16,7 +16,7 @@ import ffmpeg
 
 #numbers of phantom participants to ignore
 BAD_PHANTOM_PARTICIPANTS=list(range(0,15))+[39,49]
-MAX_PHANTOM_PARTICIPANTS=75 #The number of the final phantom participant
+MAX_PHANTOM_PARTICIPANTS=87 #The number of the final phantom participant
 
 BAD_REAL_PARTICIPANTS=[]
 MAX_REAL_PARTICIPANTS=0
@@ -294,7 +294,7 @@ class Dataloader:
             if frame_identifier=='next':
                 frame,success=self.getUSFrameLowLevel(self.us_frame_count)
                 self.us_frame_count+=1
-                if self.us_frame_count>self.us_frame_total or not success:
+                if self.us_frame_count>self.us_frame_total or (not success):
                     last_frame=True
 
 
@@ -309,7 +309,11 @@ class Dataloader:
         return frame
     
     def getUSFrameLowLevel(self,frame_num):
-        success,frame=self.us_stream.read()
+        try:
+            success,frame=self.us_stream.read()
+        except:
+            success=False
+            frame=None
         # timestamp=frame_num/self.us_fps
         # print('US timestamp: '+str(timestamp))
         # frame_out,_=(ffmpeg.input(self.us_path,ss=timestamp).

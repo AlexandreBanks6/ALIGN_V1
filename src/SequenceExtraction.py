@@ -32,11 +32,16 @@ class SequenceSplitter:
         self.has_hc=False
         self.has_bpd=False
 
-        #Constants to crop image
+        #Constants to crop image (on all US frames except 76-87)
         self.crop_x_min=10
         self.crop_x_max=350
         self.crop_y_min=350
         self.crop_y_max=480
+ 
+        # self.crop_x_min=10 #Change this cropping ROI if needed
+        # self.crop_x_max=225
+        # self.crop_y_min=250
+        # self.crop_y_max=375
 
         #Colour Thresholds of Snowflake (RGB)
         # self.blue_lower=np.array([0, 127, 230])
@@ -169,7 +174,7 @@ class SequenceSplitter:
             snowflake_color=self.extractSnowflakeColour(us_frame,verbose=False)
             if snowflake_color != 'na':
                 if self.snowflake_state=='blue' and snowflake_color=='orange': #Just frozen (end frame)
-                    if (frame_num-self.start_frame)<93: #Quick reset, so we keep OG start frame                
+                    if (frame_num-self.start_frame)<150: #Quick reset, so we keep OG start frame, might need to change this depending on the sonographer               
                         self.start_frame=self.past_start_frame
                         print('**************QUICK RESET EVENT**************')
                     else:
@@ -241,7 +246,7 @@ class SequenceSplitter:
             self.gui_window.after(1, self.run)
 
         else:
-            
+            print("Wrote Sequence")
             self.writeSequences() #Saves sequences to yaml
             self.gui_window.destroy() #Ends the tkinter loop and returns to main partcipant for loop
         
@@ -252,7 +257,7 @@ if __name__=='__main__':
     #Init the data loader
     data_loader_object=Dataloader.Dataloader(DATA_ROOT,ignore_bad_files=False,is_phantom=True)
 
-    for i in range(74,Dataloader.MAX_PHANTOM_PARTICIPANTS+1):
+    for i in range(81,Dataloader.MAX_PHANTOM_PARTICIPANTS+1): #Change first number to participant number we want to start from
         is_data=data_loader_object.setParticipant(load_ir=False,load_us=True,participant_num=i) #Increments participant
         if is_data:
             #Participant we are analyzing
