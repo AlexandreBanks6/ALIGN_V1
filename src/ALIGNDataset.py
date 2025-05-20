@@ -18,7 +18,7 @@ from torch.utils.data.dataset import Dataset
 class ALIGNDataset(Dataset):
     def __init__(self,data_root,participants_num,fixed_seq_length=None,
                  standard_planes=['AC','FL','HC','TCD'],is_normalize=False,
-                 us_framesize=(256,256),is_filter=False,is_reject=False,rejectseq_perc=0.1):
+                 us_framesize=(256,256),is_filternan=False,is_reject=False,rejectseq_perc=0.1):
         '''
         data_root (string): main directory where scans are
         participants_num (list): List of the participant IDs that we are using (used to define train/test)
@@ -26,8 +26,8 @@ class ALIGNDataset(Dataset):
         standard_planes (list): which standard planes we are using. HC and BPD typically annotated at same time. So only really need to include HC
         is_normalize (bool): whether we normalize by population mean/std
         us_framesize (tuple): we resize ultrasound frames to these dimensions
-        is_filter (bool): Whether we filter nan entries (we interpolate to give intermediate values)
-        is_reject (bool): Whether we reject sequences where there is a series of nan's that is longer than 'rejectseq_perc' long of the total sequence.
+        is_filternan (bool): Whether we filter nan entries (we interpolate to give intermediate values) (true), or we replace nan's with zeros and mask
+        is_reject (bool): Whether we reject sequences where there is a series of nan's (in the pose) that is longer than 'rejectseq_perc' long of the total sequence.
         rejectseq_perc (float): Percentage of sequence length allowed for length of a series of nan's.
         '''
 
@@ -38,7 +38,7 @@ class ALIGNDataset(Dataset):
         self.standard_planes=standard_planes
         self.is_normalized=is_normalize
         self.us_framesize=us_framesize
-        self.is_filter=is_filter
+        self.is_filternan=is_filternan
         self.is_reject=is_reject
         self.rejectseq_perc=rejectseq_perc
 
@@ -108,6 +108,17 @@ class ALIGNDataset(Dataset):
         imu_array=rows[:,17:23]        
         imu_array=imu_array.astype(dtype='float32')
 
+        ######Run interpolation (if we are interpolating NaN's) or Create Masks for each data type (if we are ignoring NaN's)#####
+        if not self.is_filternan: #We are simply ignoring NaN's
+            pose_mask = (~np.isnan(pose_array).any(axis=1)).astype(bool)
+            force_mask = (~np.isnan(force_array).any(axis=1)).astype(bool)
+            imu_mask = (~np.isnan(imu_array).any(axis=1)).astype(bool)
+
+            #Replace NaN's with zeros
+            pose_array = np.nan_to_num(pose_array, nan=0.0)
+            force_array = np.nan_to_num(force_array, nan=0.0)
+            imu_array = np.nan_to_num(imu_array, nan=0.0)
+
 
         ##########Get US Frames######
 
@@ -131,7 +142,7 @@ class ALIGNDataset(Dataset):
 
 
         ###########Padding Sequence if we have global sequence length########
-        length=end_idx_csv-start_idx_csv
+        length=end_idx_csv+1-start_idx_csv
         
         if self.fixed_seq_length is not None:
             if length<self.fixed_seq_length: #Must pad, sequence shorter than fixed sequence length
@@ -140,22 +151,36 @@ class ALIGNDataset(Dataset):
                 pose_array=np.pad(pose_array,((0,pad_len),(0,0)),mode='constant')
                 force_array=np.pad(force_array,((0,pad_len),(0,0)),mode='constant')
                 imu_array=np.pad(imu_array,((0,pad_len),(0,0)),mode='constant')
-                mask=torch.cat([torch.zeros(pad_len,dtype=torch.bool), torch.ones(length,dtype=torch.bool)], dim=0)
+
+                mask=torch.cat([torch.zeros(pad_len,dtype=torch.bool), torch.ones(length,dtype=torch.bool)], dim=0) #Mask for padding
+
+                pose_mask = torch.cat([torch.zeros(pad_len, dtype=torch.bool), torch.from_numpy(pose_mask)])
+                force_mask = torch.cat([torch.zeros(pad_len, dtype=torch.bool), torch.from_numpy(force_mask)])
+                imu_mask = torch.cat([torch.zeros(pad_len, dtype=torch.bool), torch.from_numpy(imu_mask)])
+
             else: #current sequence length is greater than fixed sequence length
                 us_tensor=us_tensor[-self.fixed_seq_length:]
                 pose_array=pose_array[-self.fixed_seq_length:]
                 force_array=force_array[-self.fixed_seq_length:]
                 imu_array=imu_array[-self.fixed_seq_length:]
                 mask=torch.ones(self.fixed_seq_length, dtype=torch.bool)
+
+                pose_mask = torch.from_numpy(pose_mask[-self.fixed_seq_length:])
+                force_mask = torch.from_numpy(force_mask[-self.fixed_seq_length:])
+                imu_mask = torch.from_numpy(imu_mask[-self.fixed_seq_length:])
         else: #Not using global fixed length sequences
             mask=torch.ones(length, dtype=torch.bool) #(N,)
+
+            pose_mask = torch.from_numpy(pose_mask)
+            force_mask = torch.from_numpy(force_mask)
+            imu_mask = torch.from_numpy(imu_mask)
 
         #Convert numpy arrays to torch tensors
         pose_array=torch.tensor(pose_array,dtype=torch.float32) #(N,7)
         force_array=torch.tensor(force_array,dtype=torch.float32) #(N,3)
         imu_array=torch.tensor(imu_array,dtype=torch.float32) #(N,6)
 
-        return pose_array,force_array,imu_array,us_tensor,mask
+        return pose_array,force_array,imu_array,us_tensor,mask,pose_mask,force_mask,imu_mask
 
 
 
