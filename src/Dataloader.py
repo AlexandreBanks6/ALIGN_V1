@@ -13,6 +13,7 @@ import pandas as pd
 import cv2
 from glob import glob
 import ffmpeg
+import yaml
 
 #numbers of phantom participants to ignore
 BAD_PHANTOM_PARTICIPANTS=list(range(0,15))+[39,49]
@@ -39,6 +40,7 @@ class Dataloader:
         self.participant_num=-1 
 
         self.csv_data=None  
+        self.sequence_indices_yaml=None
         self.landmark_vec=None 
         self.frame_numbers=None  
         self.sweep_1=None
@@ -147,6 +149,10 @@ class Dataloader:
         self.rightcam_mtx[1,:]=calib_params[3:6]
         self.rightcam_mtx[2,:]=calib_params[6:9]
         self.rightcam_dst=np.array(calib_params[9:14],dtype='float32')
+
+        with open(self.participant_directory+'FrameSeq.yaml','r') as f:
+            self.sequence_indices_yaml=yaml.safe_load(f) #Gets start/end sequence for every standard plane type
+            f.close()
     
         if load_ir:
 
@@ -181,28 +187,29 @@ class Dataloader:
             if matching_files:
                 self.us_path = matching_files[0]
                 #Open US Video with opencv
-                print(self.us_path)
                 self.us_stream=cv2.VideoCapture(self.us_path)
                 if self.us_stream.isOpened()==False:
                     return False
                 #Open US Video with ffmpeg
                 # probe=ffmpeg.probe(self.us_path)
-                # self.us_stream = next((stream for stream in probe['streams'] if stream['codec_type'] == 'video'),None)
-                # if self.us_stream is None:
+                # self.us_stream_ffmpeg = next((stream for stream in probe['streams'] if stream['codec_type'] == 'video'),None)
+                # if self.us_stream_ffmpeg is None:
                 #     print('US Video Stream Not Detected')
                 #     return False
 
-                # self.us_width = int(self.us_stream['width'])
-                # self.us_height = int(self.us_stream['height'])
+                # self.us_width = int(self.us_stream_ffmpeg['width'])
+                # self.us_height = int(self.us_stream_ffmpeg['height'])
 
-                # r_frame_rate = self.us_stream['r_frame_rate']
+                # r_frame_rate = self.us_stream_ffmpeg['r_frame_rate']
                 # num, denom = map(int, r_frame_rate.split('/'))
                 # self.us_fps = num / denom
-
+                # print("self.us_width: "+str(self.us_width))
+                # print("self.us_height: "+str(self.us_height))
+                # print("self.us_fps: "+str(self.us_fps))
                 self.us_frame_count=0 #Initializes the ultrasound frame count
                 #Gets the total # of frames
                 self.us_frame_total = self.us_frame_numbers[-1]
-                print('Total Frames: '+str(self.us_frame_total))
+                #print('Total Frames: '+str(self.us_frame_total))
 
                 
             else:
@@ -276,7 +283,7 @@ class Dataloader:
 
     def findFrame(self,frame_identifier,frame_type='leftIR',frame_num=0):
         frame=None
-        last_frame=False
+        is_success=True
         if frame_type=='leftIR':
 
             if frame_identifier=='Fundus': #Display frame associated with when we record fundus
@@ -292,13 +299,19 @@ class Dataloader:
                 #ret,frame=self.leftIR_cap.read()
         if frame_type=='us':
             if frame_identifier=='next':
-                frame,success=self.getUSFrameLowLevel(self.us_frame_count)
+                frame,success=self.getUSFrameLowLevel()
                 self.us_frame_count+=1
                 if self.us_frame_count>self.us_frame_total or (not success):
-                    last_frame=True
+                    is_success=False
+            if frame_identifier=='index':
+                print(frame_num)
+                frame,success=self.getUSFrameLowLevel(frame_num)
+                self.us_frame_count+=1
+                if self.us_frame_count>self.us_frame_total or (not success):
+                    is_success=False
 
 
-        return frame,last_frame
+        return frame,is_success
         
     def getIRFrameLowLevel(self,frame_num):
         timestamp=frame_num/self.fps
@@ -308,12 +321,15 @@ class Dataloader:
         frame=np.frombuffer(frame_out,np.uint8).reshape([self.video_height,self.video_width])
         return frame
     
-    def getUSFrameLowLevel(self,frame_num):
-        try:
-            success,frame=self.us_stream.read()
-        except:
-            success=False
-            frame=None
+    def getUSFrameLowLevel(self,frame_num=None):
+        success=True
+        frame=None
+        if frame_num is None:
+            try:
+                success,frame=self.us_stream.read()
+            except:
+                success=False
+                frame=None        
         # timestamp=frame_num/self.us_fps
         # print('US timestamp: '+str(timestamp))
         # frame_out,_=(ffmpeg.input(self.us_path,ss=timestamp).

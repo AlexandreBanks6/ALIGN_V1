@@ -13,6 +13,10 @@ appendage_T_probetip=np.array([[1,0,0,0.005],
                               [0,0,1,-0.005],
                               [0,0,0,1]],dtype='float32')
 
+#Conversion factor from accelerometer reading to g's
+accelerometer_scale=0.122
+#Conversion factor from gyroscopy reading to degrees/second
+gyroscope_scale=35.0
 ##########Python file of helper functions#########
 
 
@@ -85,3 +89,31 @@ def drawCustomAxes(img, mtx, dist, rvec, tvec, length=0.1, color=(0, 255, 255), 
     cv2.line(img, origin, tuple(imgpts[3]), color, thickness)  # Z axis
     return img
 
+def invHomogeneousNumpy(transform):
+    #Input: Homogeneous transform (numpy)
+    #Output: Inverse of homogeneous transform (numpy)
+    R=transform[0:3,0:3]
+
+    R_trans=np.transpose(R)
+    d=transform[0:3,3]
+    neg_R_trans_d=-1*np.dot(R_trans,d)
+    inverted_transform=np.identity(4)
+    inverted_transform[0:3,0:3]=R_trans
+    inverted_transform[0:3,3]=neg_R_trans_d
+    return inverted_transform
+
+def convertUnsignedToSigned(unsigned_arr):
+    signed_arr=np.where(unsigned_arr >= 32768, unsigned_arr - 65536, unsigned_arr)
+    return signed_arr
+
+def convertHomogeneousToCSVROW(transform):
+    #Input: 4x4 numpy array for homogeneous transform
+    #Output: 12x1 string list with: "Tx","Ty","Tz","R00","R01","R02","R10","R11","R12","R20","R21","R22"
+
+    string_list=[str(transform[0,3]),str(transform[1,3]),str(transform[2,3]),\
+                str(transform[0,0]),str(transform[0,1]),str(transform[0,2]),\
+                str(transform[1,0]),str(transform[1,1]),str(transform[1,2]),\
+                str(transform[2,0]),str(transform[2,1]),str(transform[2,2])]
+    
+    
+    return string_list

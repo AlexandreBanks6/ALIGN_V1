@@ -238,7 +238,7 @@ class SequenceSplitter:
     def run(self):
         #Iterates for all frames of participant
         us_frame,last_frame=self.dataloader_obj.findFrame('next','us') #Gets us frame
-        if last_frame==False:
+        if last_frame==True:
             self.snowflakeStateUpdate(us_frame,self.dataloader_obj.us_frame_count) #Updates the snowflake state
             self.showFrame(us_frame)
 
