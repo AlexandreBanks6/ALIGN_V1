@@ -1,6 +1,8 @@
 import numpy as np
 import cv2
-
+from scipy import interpolate
+from scipy.spatial.transform import Rotation as R
+from scipy.spatial.transform import Slerp
 ###########Constants#########
 
 #APPENDAGE_T_PROBE_TRANSLATION=np.array([0.00335,0.16304,0])
@@ -117,3 +119,25 @@ def convertHomogeneousToCSVROW(transform):
     
     
     return string_list
+
+
+def interpolateNaNRows(time_array,value_array,nan_mask,start_idx,end_idx,method='linear',is_slerp=False):
+    #Note, nan_mask is true at the values that we want to interpolate
+
+    value_array_forinterp=value_array[start_idx:end_idx+1,:] #Only the columns for current sequence
+    time_array_forinterp=time_array[start_idx:end_idx+1]
+    if is_slerp==False:
+        f_interp=interpolate.interp1d(time_array_forinterp[~nan_mask],value_array_forinterp[~nan_mask,:],kind=method,axis=0,bounds_error=False,fill_value='extrapolate') #Build interpolater with values that are not nan
+        data_interp=f_interp(time_array_forinterp[nan_mask])
+    else: #We are doing the interpolation on a quaternion, so we want to use slerp
+        key_rots=R.from_quat(value_array_forinterp[~nan_mask,:])
+        f_interp=Slerp(time_array_forinterp[~nan_mask],key_rots)
+        data_interp=f_interp(time_array_forinterp[nan_mask])
+        data_interp=data_interp.as_quat(scalar_first=True)
+
+    
+    value_array_forinterp[nan_mask,:]=data_interp
+    value_array[start_idx:end_idx+1,:]=value_array_forinterp #Update only values where NaN's used to be
+
+    return value_array
+

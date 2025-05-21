@@ -13,12 +13,14 @@ import cv2
 from glob import glob
 import torch
 from torch.utils.data.dataset import Dataset
+import utils
 
 
 class ALIGNDataset(Dataset):
     def __init__(self,data_root,participants_num,fixed_seq_length=None,
                  standard_planes=['AC','FL','HC','TCD'],is_normalize=False,
-                 us_framesize=(256,256),is_filternan=False,is_reject=False,rejectseq_perc=0.1):
+                 us_framesize=(256,256),is_interpnans=False,interp_method='linear',
+                 is_reject=False,rejectseq_perc=0.2):
         '''
         data_root (string): main directory where scans are
         participants_num (list): List of the participant IDs that we are using (used to define train/test)
@@ -26,7 +28,8 @@ class ALIGNDataset(Dataset):
         standard_planes (list): which standard planes we are using. HC and BPD typically annotated at same time. So only really need to include HC
         is_normalize (bool): whether we normalize by population mean/std
         us_framesize (tuple): we resize ultrasound frames to these dimensions
-        is_filternan (bool): Whether we filter nan entries (we interpolate to give intermediate values) (true), or we replace nan's with zeros and mask
+        is_interpnans (bool): Whether we interpolate nan entries (we interpolate to give intermediate values) (true), or we replace nan's with zeros and mask
+        interp_method (string): Type of interpolation of nan values
         is_reject (bool): Whether we reject sequences where there is a series of nan's (in the pose) that is longer than 'rejectseq_perc' long of the total sequence.
         rejectseq_perc (float): Percentage of sequence length allowed for length of a series of nan's.
         '''
@@ -38,7 +41,8 @@ class ALIGNDataset(Dataset):
         self.standard_planes=standard_planes
         self.is_normalized=is_normalize
         self.us_framesize=us_framesize
-        self.is_filternan=is_filternan
+        self.is_interpnans=is_interpnans
+        self.interp_method=interp_method
         self.is_reject=is_reject
         self.rejectseq_perc=rejectseq_perc
 
@@ -67,10 +71,42 @@ class ALIGNDataset(Dataset):
             ######Loads csv#######
             csv_data=pd.read_csv(csv_file)
             if csv_data.empty: continue
-            self.data_by_scan[participant_directory]=csv_data
 
+            #######Extract Important Data######
+
+            #Get Pose                
+            pose_array=csv_data.iloc[:,5:12].to_numpy()
+            pose_array=pose_array.astype(dtype='float32')
+
+            #Get Force                  
+            force_array=csv_data.iloc[:,13:16].to_numpy()
+            force_array=force_array.astype(dtype='float32')
+
+            #Get IMU
+            imu_array=csv_data.iloc[:,17:23].to_numpy()     
+            imu_array=imu_array.astype(dtype='float32')
+
+            #us frame numbers
             us_frame_numbers=csv_data['US Frame #'].to_numpy()
 
+            #Get time stamps
+            time_array=csv_data.iloc[:,1].to_numpy()     
+            time_array=time_array.astype(dtype='float32')
+
+
+            ######Create Masks for each data type (if we are ignoring NaN's and not interpolating them)#####
+            pose_mask = (~np.isnan(pose_array).any(axis=1)).astype(bool)
+            force_mask = (~np.isnan(force_array).any(axis=1)).astype(bool)
+            imu_mask = (~np.isnan(imu_array).any(axis=1)).astype(bool)
+            #We are simply ignoring NaN's
+            #Replace NaN's with zeros if not interpolating
+            if not self.is_interpnans:
+                pose_array = np.nan_to_num(pose_array, nan=0.0)
+                force_array = np.nan_to_num(force_array, nan=0.0)
+                imu_array = np.nan_to_num(imu_array, nan=0.0)
+
+
+            
             for plane_name,frame_range in sequence_indices_yaml.items(): #Loops for the samples between plane freezing
                 if plane_name in self.standard_planes: #The plane in the yaml is in the standard plane we are interested in
                     start_idx,end_idx=frame_range #Gets start/end index of the sweep before standard plane (in us frame index space), end_idx is not inclusive (we don't include end_idx)
@@ -80,8 +116,57 @@ class ALIGNDataset(Dataset):
                     print('end_ix: '+str(end_idx-1))
                     if self.fixed_seq_length is not None: #If using fixed sequence length, update start idx
                         start_idx_csv=(end_idx_csv-self.fixed_seq_length) if (start_idx_csv<(end_idx_csv-self.fixed_seq_length)) else start_idx_csv
+                    #######Rejecting sequence if we have more nan's than rejectseq_perc of the length of the sequence##########
+                    seq_len = end_idx_csv + 1 - start_idx_csv
+                    if self.is_reject:
+                        if seq_len>0:
+                            #Checks each mask to see if percentage of nan's is graeter than rejectseq_perc
+                            perc_nans_pose=np.sum(~pose_mask[start_idx_csv:end_idx_csv+1])/seq_len
+                            perc_nans_force=np.sum(~force_mask[start_idx_csv:end_idx_csv+1])/seq_len
+                            perc_nans_imu=np.sum(~imu_mask[start_idx_csv:end_idx_csv+1])/seq_len
 
+                            if perc_nans_pose>self.rejectseq_perc or perc_nans_force>self.rejectseq_perc or perc_nans_imu>self.rejectseq_perc:
+                                continue #We don't use this sequence
+
+                    
+                    #Update sequence metadata object
                     self.sequence_metadata.append((participant_directory,start_idx_csv,end_idx_csv))
+
+                    #########Interpolating NaN's#########
+                    if self.is_interpnans:
+
+                        ###Interpolating
+                        #Uses slerp interpolation on the quaternions
+                        pose_mask_forinterp=~pose_mask[start_idx_csv:end_idx_csv+1]
+                        pose_array[:,0:4]=utils.interpolateNaNRows(time_array,pose_array[:,0:4],pose_mask_forinterp,start_idx_csv,end_idx_csv,method=self.interp_method,is_slerp=True) #Interpolates values where nan's are
+
+                        #Uses regular interpolation on translation
+                        pose_array[:,4:]=utils.interpolateNaNRows(time_array,pose_array[:,4:],pose_mask_forinterp,start_idx_csv,end_idx_csv,method=self.interp_method) #Interpolates values where nan's are
+
+                        force_mask_forinterp=~force_mask[start_idx_csv:end_idx_csv+1]
+                        force_array=utils.interpolateNaNRows(time_array,force_array,force_mask_forinterp,start_idx_csv,end_idx_csv,method=self.interp_method) #Interpolates values where nan's are
+
+                        imu_mask_forinterp=~imu_mask[start_idx_csv:end_idx_csv+1]
+                        imu_array=utils.interpolateNaNRows(time_array,imu_array,imu_mask_forinterp,start_idx_csv,end_idx_csv,method=self.interp_method) #Interpolates values where nan's are                        
+
+                        ###Update masks to be true for all NaN's
+                        #Comment this out if we want to display in a notebook to show interpolated values (see test_ALIGNDataset.ipynb)
+                        #pose_mask[start_idx_csv:end_idx_csv+1]=np.ones(pose_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+                        #force_mask[start_idx_csv:end_idx_csv+1]=np.ones(force_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+                        #imu_mask[start_idx_csv:end_idx_csv+1]=np.ones(imu_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+
+            
+            self.data_by_scan[participant_directory]={
+                'pose_array': pose_array,
+                'force_array': force_array,
+                'imu_array': imu_array,
+                'us_framenumbers': us_frame_numbers,
+                'time_array': time_array,
+                'pose_mask': pose_mask,
+                'force_mask': force_mask,
+                'imu_mask': imu_mask
+            }
+
     def padWithZeros(self,x,pad_len):
         return torch.cat([torch.zeros((pad_len, *x.shape[1:]), dtype=x.dtype),x], dim=0) #Pad from front (we want sequence length to be from end of sweep)
 
@@ -93,40 +178,19 @@ class ALIGNDataset(Dataset):
         scan_path,start_idx_csv,end_idx_csv=self.sequence_metadata[index]
         full_participant_data=self.data_by_scan[scan_path]
 
-        rows=full_participant_data.iloc[start_idx_csv:end_idx_csv+1]
-        rows=rows.to_numpy()
+        pose_array = full_participant_data['pose_array'][start_idx_csv:end_idx_csv+1]
+        force_array = full_participant_data['force_array'][start_idx_csv:end_idx_csv+1]
+        imu_array   = full_participant_data['imu_array'][start_idx_csv:end_idx_csv+1]
 
-        ############Get Pose#########                 
-        pose_array=rows[:,5:12]
-        pose_array=pose_array.astype(dtype='float32')
-
-        ############Get Force#########                  
-        force_array=rows[:,13:16]
-        force_array=force_array.astype(dtype='float32')
-
-        ##########Get IMU##########
-        imu_array=rows[:,17:23]        
-        imu_array=imu_array.astype(dtype='float32')
-
-        ######Run interpolation (if we are interpolating NaN's) or Create Masks for each data type (if we are ignoring NaN's)#####
-        if not self.is_filternan: #We are simply ignoring NaN's
-            pose_mask = (~np.isnan(pose_array).any(axis=1)).astype(bool)
-            force_mask = (~np.isnan(force_array).any(axis=1)).astype(bool)
-            imu_mask = (~np.isnan(imu_array).any(axis=1)).astype(bool)
-
-            #Replace NaN's with zeros
-            pose_array = np.nan_to_num(pose_array, nan=0.0)
-            force_array = np.nan_to_num(force_array, nan=0.0)
-            imu_array = np.nan_to_num(imu_array, nan=0.0)
+        pose_mask = full_participant_data['pose_mask'][start_idx_csv:end_idx_csv+1]
+        force_mask = full_participant_data['force_mask'][start_idx_csv:end_idx_csv+1]
+        imu_mask = full_participant_data['imu_mask'][start_idx_csv:end_idx_csv+1]
 
 
         ##########Get US Frames######
-
-        us_frame_numbers=full_participant_data['US Frame #'].to_numpy()
+        us_frame_numbers=full_participant_data['us_framenumbers']
         start_us_num=int(us_frame_numbers[start_idx_csv])
         end_us_num=int(us_frame_numbers[end_idx_csv])
-
-
 
         #Load US frames from .jpg
         us_frames=[]
