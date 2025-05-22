@@ -129,16 +129,37 @@ def interpolateNaNRows(time_array,value_array,nan_mask,start_idx,end_idx,method=
 
     value_array_forinterp=value_array[start_idx:end_idx+1,:] #Only the columns for current sequence
     time_array_forinterp=time_array[start_idx:end_idx+1]
-    if is_quaternion==False:
+    if is_quaternion==False or (np.sum(~nan_mask)<2):
         f_interp=interpolate.interp1d(time_array_forinterp[~nan_mask],value_array_forinterp[~nan_mask,:],kind=method,axis=0,bounds_error=False,fill_value='extrapolate') #Build interpolater with values that are not nan
         data_interp=f_interp(time_array_forinterp[nan_mask])
     else: #We are doing the interpolation on a quaternion, so we want to use slerp
         key_rots=R.from_quat(value_array_forinterp[~nan_mask,:],scalar_first=True)  #Must be scalar first
-        f_interp=Slerp(time_array_forinterp[~nan_mask],key_rots)
-        data_interp=f_interp(time_array_forinterp[nan_mask])
-        data_interp=data_interp.as_quat(scalar_first=True)
-        #print(data_interp.shape)
-        #data_interp = data_interp / np.linalg.norm(data_interp, axis=1, keepdims=True)
+        f_slerp=Slerp(time_array_forinterp[~nan_mask],key_rots) #Slerp doesn't handle extrapolation
+
+        #Handle Extrapolation If querry times are outside of the times used for Slerp
+        t0 = time_array_forinterp[~nan_mask][0]
+        t1 = time_array_forinterp[~nan_mask][-1]
+
+        is_before = time_array_forinterp[nan_mask] < t0
+        is_after = time_array_forinterp[nan_mask] > t1
+        is_between=(~is_before) & (~is_after)
+        data_interp = np.zeros((np.sum(nan_mask), 4), dtype='float32')
+
+        if np.any(is_before) or np.any(is_after):
+            f_interp_linear=interpolate.interp1d(time_array_forinterp[~nan_mask],value_array_forinterp[~nan_mask,:],kind=method,axis=0,bounds_error=False,fill_value='extrapolate')
+            if np.any(is_before):
+                data_before = f_interp_linear(time_array_forinterp[nan_mask][is_before])
+                data_before = data_before / np.linalg.norm(data_before, axis=1, keepdims=True)
+                data_interp[is_before] = data_before
+            
+            if np.any(is_after):
+                data_after = f_interp_linear(time_array_forinterp[nan_mask][is_after])
+                data_after = data_after / np.linalg.norm(data_after, axis=1, keepdims=True)
+                data_interp[is_after] = data_after
+            
+        if np.any(is_between):
+            data_between=f_slerp(time_array_forinterp[nan_mask][is_between])
+            data_interp[is_between]=data_between.as_quat(scalar_first=True)
 
 
     
