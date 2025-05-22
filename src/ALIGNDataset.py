@@ -20,9 +20,9 @@ class ALIGNDataset(Dataset):
     def __init__(self,data_root,participants_num,fixed_seq_length=None,
                  standard_planes=['AC','FL','HC','TCD'],us_framesize=(256,256),
                  is_interpnans=False,interp_method='linear',
-                 is_reject=False,rejectseq_perc={'pose':0.125,'force':0.12,'imu':0.25},end_seq_reject_perc=0.05,
+                 is_reject=False,rejectseq_perc={'pose':0.14,'force':0.12,'imu':0.25},end_seq_reject_perc=0.05,
                  is_normalize={'translation':False,'force':False,'gyro':False,'accel':False,'us':False},
-                 normalize_method={'translation':'stand','force':'stand','gyro':'stand','accel':'stand','us':'normal'},
+                 normalize_method={'translation':'stand','force':'stand','gyro':'stand','accel':'stand','us':'basic'},
                  verbose=False):
         '''
         data_root (string): main directory where scans are
@@ -38,7 +38,7 @@ class ALIGNDataset(Dataset):
         is_normalize (dict of bools): whether we normalize data for different measurements. Quaternions are already unit norm, don't need to be normalized.
         normalize_method (dict of floats): 'stand'= subtract mean & divide by std. 'lin'= subtract min divide by (max-min) range. 'stand+clip'=standardize, then clip values greater than 3*std.
         'clip+lin'= clip values higher/less than 0.995*min and 0.995*max.
-        For ultrasound, 'normal'=divide by 255.
+        For ultrasound, 'basic'=divide by 255.
         '''
 
         #Update class vars
@@ -72,6 +72,14 @@ class ALIGNDataset(Dataset):
         #####List used to store values over entire dataset, not stored in memory, just for computing stats to do normalization######
         if self.do_compute_stats:
             datalist_fornormalization=[] #This is going to have translation,force,gyroscope,accelerometer
+
+        #Values to compute statistics for ultrasound frames for later normalization
+        us_pix_sum=np.float64(0.0) #Total sum of all pixel values across entire dataset (N in stats)
+        us_pix_sum_sq=np.float64(0.0) #Used to compute X^2 of E(X^2) => expected value of X^2
+        us_min=np.float64(100000)
+        us_max=np.float64(-100000)
+        us_pix_count=np.int64(0)
+
 
         for i in self.participants_num: #Loops for all the participants indicated in participants_num
             ###########File names#########
@@ -134,6 +142,7 @@ class ALIGNDataset(Dataset):
 
                     if self.fixed_seq_length is not None: #If using fixed sequence length, update start idx
                         start_idx_csv=(end_idx_csv-self.fixed_seq_length) if (start_idx_csv<(end_idx_csv-self.fixed_seq_length)) else start_idx_csv
+
                     #######Rejecting sequence if we have more nan's than rejectseq_perc of the length of the sequence##########
                     seq_len = end_idx_csv + 1 - start_idx_csv
                     if self.is_reject:
@@ -153,6 +162,8 @@ class ALIGNDataset(Dataset):
                                     print('Pose Fraction NaN: '+str(perc_nans_pose))
                                     print('Force Fraction NaN: '+str(perc_nans_force))
                                     print('IMU Fraction NaN: '+str(perc_nans_imu))
+                                    print('NaNs at end: '+str(is_nans_end_pose))
+                                    print('')
                                 continue #We don't use this sequence
 
                     
@@ -169,6 +180,26 @@ class ALIGNDataset(Dataset):
                                                                                             force_fornorm[force_mask[start_idx_csv:end_idx_csv+1],:],
                                                                                             gyro_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:],
                                                                                             acc_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:]))) #translation,force,gyroscope,accelerometer
+
+                        #Read in ultrasound frames and update ultrasound stat tracking vars
+                        if (not (self.normalization_method['us']=='basic')) and self.is_normalized['us']:
+                            start_us_num=int(us_frame_numbers[start_idx_csv])
+                            end_us_num=int(us_frame_numbers[end_idx_csv])
+
+                            #Load US frames from .jpg and record stat values
+                            for k in range(start_us_num,end_us_num+1):
+                                frame=cv2.imread(participant_directory+'usframes\\'+str(k)+'.jpg',cv2.IMREAD_GRAYSCALE)
+                                if frame is None:
+                                    continue                                    
+                                
+                                frame=cv2.resize(frame,self.us_framesize)
+                                us_pix_sum+=frame.sum()
+                                us_pix_sum_sq+=(frame**2).sum()
+                                us_min=min(us_min,frame.min())
+                                us_max=min(us_max,frame.max())
+                                us_pix_count+=(frame.shape[0]*frame.shape[1])
+                                                             
+                        
 
                     #########Interpolating NaN's#########
                     if self.is_interpnans:
@@ -188,9 +219,9 @@ class ALIGNDataset(Dataset):
 
                         ###Update masks to be true for all NaN's
                         #Comment this out if we want to display in a notebook to show interpolated values (see test_ALIGNDataset.ipynb)
-                        # pose_mask[start_idx_csv:end_idx_csv+1]=np.ones(pose_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
-                        # force_mask[start_idx_csv:end_idx_csv+1]=np.ones(force_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
-                        # imu_mask[start_idx_csv:end_idx_csv+1]=np.ones(imu_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+                        pose_mask[start_idx_csv:end_idx_csv+1]=np.ones(pose_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+                        force_mask[start_idx_csv:end_idx_csv+1]=np.ones(force_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+                        imu_mask[start_idx_csv:end_idx_csv+1]=np.ones(imu_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
                 
             
             
@@ -219,6 +250,12 @@ class ALIGNDataset(Dataset):
                                         'force':{'mean':means[3:6],'std':stds[3:6],'max':maxs[3:6],'min':mins[3:6]},
                                         'gyro':{'mean':means[6:9],'std':stds[6:9],'max':maxs[6:9],'min':mins[6:9]},
                                         'accel':{'mean':means[9:12],'std':stds[9:12],'max':maxs[9:12],'min':mins[9:12]}}
+            
+            #We add in the ultrasound stats if we are normalizing ultrasound with methods other than basic
+            if (not (self.normalization_method['us']=='basic')) and self.is_normalized['us']:
+                us_mean=us_pix_sum/us_pix_count
+                us_std=np.sqrt(us_pix_sum_sq/us_pix_count-(us_mean**2))
+                self.stats_for_normalization.update['us']={'mean':us_mean,'std':us_std,'max':us_max,'min':us_min}
 
 
 
