@@ -20,7 +20,7 @@ class ALIGNDataset(Dataset):
     def __init__(self,data_root,participants_num,fixed_seq_length=None,
                  standard_planes=['AC','FL','HC','TCD'],is_normalize=False,
                  us_framesize=(256,256),is_interpnans=False,interp_method='linear',
-                 is_reject=False,rejectseq_perc=0.2):
+                 is_reject=False,rejectseq_perc={'pose':0.15,'force':0.3,'imu':0.5}):
         '''
         data_root (string): main directory where scans are
         participants_num (list): List of the participant IDs that we are using (used to define train/test)
@@ -113,7 +113,7 @@ class ALIGNDataset(Dataset):
                     #Gets start/end indexes (in US index space) in csv space
                     start_idx_csv=np.where(us_frame_numbers==start_idx)[0][0]
                     end_idx_csv=np.where(us_frame_numbers==(end_idx-1))[0][0]
-                    print('end_ix: '+str(end_idx-1))
+
                     if self.fixed_seq_length is not None: #If using fixed sequence length, update start idx
                         start_idx_csv=(end_idx_csv-self.fixed_seq_length) if (start_idx_csv<(end_idx_csv-self.fixed_seq_length)) else start_idx_csv
                     #######Rejecting sequence if we have more nan's than rejectseq_perc of the length of the sequence##########
@@ -124,8 +124,12 @@ class ALIGNDataset(Dataset):
                             perc_nans_pose=np.sum(~pose_mask[start_idx_csv:end_idx_csv+1])/seq_len
                             perc_nans_force=np.sum(~force_mask[start_idx_csv:end_idx_csv+1])/seq_len
                             perc_nans_imu=np.sum(~imu_mask[start_idx_csv:end_idx_csv+1])/seq_len
+                            print('perc_nans_pose:'+str(perc_nans_pose))
+                            print('perc_nans_force:'+str(perc_nans_force))
+                            print('perc_nans_imu:'+str(perc_nans_imu))
 
-                            if perc_nans_pose>self.rejectseq_perc or perc_nans_force>self.rejectseq_perc or perc_nans_imu>self.rejectseq_perc:
+                            if perc_nans_pose>self.rejectseq_perc['pose'] or perc_nans_force>self.rejectseq_perc['force'] or perc_nans_imu>self.rejectseq_perc['imu']:
+                                print('Entered for Participant: '+str(i))
                                 continue #We don't use this sequence
 
                     
@@ -138,11 +142,10 @@ class ALIGNDataset(Dataset):
                         ###Interpolating
                         #Uses slerp interpolation on the quaternions
                         pose_mask_forinterp=~pose_mask[start_idx_csv:end_idx_csv+1]
-                        pose_array[:,0:4]=utils.interpolateNaNRows(time_array,pose_array[:,0:4],pose_mask_forinterp,start_idx_csv,end_idx_csv,method=self.interp_method,is_slerp=True) #Interpolates values where nan's are
-
+                        pose_array[:,0:4]=utils.interpolateNaNRows(time_array,pose_array[:,0:4],pose_mask_forinterp,start_idx_csv,end_idx_csv,method=self.interp_method,is_quaternion=True) #Interpolates values where nan's are
                         #Uses regular interpolation on translation
                         pose_array[:,4:]=utils.interpolateNaNRows(time_array,pose_array[:,4:],pose_mask_forinterp,start_idx_csv,end_idx_csv,method=self.interp_method) #Interpolates values where nan's are
-
+                        
                         force_mask_forinterp=~force_mask[start_idx_csv:end_idx_csv+1]
                         force_array=utils.interpolateNaNRows(time_array,force_array,force_mask_forinterp,start_idx_csv,end_idx_csv,method=self.interp_method) #Interpolates values where nan's are
 
@@ -151,9 +154,9 @@ class ALIGNDataset(Dataset):
 
                         ###Update masks to be true for all NaN's
                         #Comment this out if we want to display in a notebook to show interpolated values (see test_ALIGNDataset.ipynb)
-                        #pose_mask[start_idx_csv:end_idx_csv+1]=np.ones(pose_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
-                        #force_mask[start_idx_csv:end_idx_csv+1]=np.ones(force_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
-                        #imu_mask[start_idx_csv:end_idx_csv+1]=np.ones(imu_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+                        pose_mask[start_idx_csv:end_idx_csv+1]=np.ones(pose_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+                        force_mask[start_idx_csv:end_idx_csv+1]=np.ones(force_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+                        imu_mask[start_idx_csv:end_idx_csv+1]=np.ones(imu_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
 
             
             self.data_by_scan[participant_directory]={
