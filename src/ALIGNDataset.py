@@ -23,7 +23,7 @@ class ALIGNDataset(Dataset):
                  is_reject=False,rejectseq_perc={'pose':0.14,'force':0.12,'imu':0.25},end_seq_reject_perc=0.05,
                  is_normalize={'translation':False,'force':False,'gyro':False,'accel':False,'us':False},
                  normalize_method={'translation':'stand','force':'stand','gyro':'stand','accel':'stand','us':'basic'},
-                 verbose=False):
+                 verbose=False,show_interp=False):
         '''
         data_root (string): main directory where scans are
         participants_num (list): List of the participant IDs that we are using (used to define train/test)
@@ -36,9 +36,11 @@ class ALIGNDataset(Dataset):
         rejectseq_perc (dict of float): Percentage of sequence length allowed for nan's.
         end_seq_reject_perc (float): Percentage of the end of the sequence where we reject if there are any NaN's in the pose data.
         is_normalize (dict of bools): whether we normalize data for different measurements. Quaternions are already unit norm, don't need to be normalized.
-        normalize_method (dict of floats): 'stand'= subtract mean & divide by std. 'lin'= subtract min divide by (max-min) range. 'stand+clip'=standardize, then clip values greater than 3*std.
+        normalize_method (dict of floats): 'stand'= subtract mean & divide by std. 'lin'= subtract min divide by (max-min) range. 'stand+clip'=standardize, then clip values outside +-3*std.
         'clip+lin'= clip values higher/less than 0.995*min and 0.995*max.
         For ultrasound, 'basic'=divide by 255.
+        verbose (bool): Whether we print errors
+        show_interp (bool): Whether we are doing data visualization and want to use the mask to indicate interpolation values. Leave false for training.
         '''
 
         #Update class vars
@@ -55,6 +57,7 @@ class ALIGNDataset(Dataset):
         self.end_seq_reject_perc=end_seq_reject_perc
         self.normalization_method=normalize_method
         self.verbose=verbose
+        self.show_interp=show_interp
 
 
         self.data_by_scan={} #csv data stored per scan
@@ -69,16 +72,19 @@ class ALIGNDataset(Dataset):
 
     def loadSequences(self):
 
-        #####List used to store values over entire dataset, not stored in memory, just for computing stats to do normalization######
+        #####Lists used to store values over entire dataset, not stored in memory, just for computing stats to do normalization######
         if self.do_compute_stats:
-            datalist_fornormalization=[] #This is going to have translation,force,gyroscope,accelerometer
+            translation_list_fornorm=[]
+            force_list_fornorm=[]
+            gyro_list_fornorm=[]
+            acc_list_fornorm=[]
 
-        #Values to compute statistics for ultrasound frames for later normalization
-        us_pix_sum=np.float64(0.0) #Total sum of all pixel values across entire dataset (N in stats)
-        us_pix_sum_sq=np.float64(0.0) #Used to compute X^2 of E(X^2) => expected value of X^2
-        us_min=np.float64(100000)
-        us_max=np.float64(-100000)
-        us_pix_count=np.int64(0)
+            #Values to compute statistics for ultrasound frames for later normalization
+            us_pix_sum=np.float64(0.0) #Total sum of all pixel values across entire dataset (N in stats)
+            us_pix_sum_sq=np.float64(0.0) #Used to compute X^2 of E(X^2) => expected value of X^2
+            us_min=np.float64(100000)
+            us_max=np.float64(-100000)
+            us_pix_count=np.int64(0)
 
 
         for i in self.participants_num: #Loops for all the participants indicated in participants_num
@@ -176,10 +182,11 @@ class ALIGNDataset(Dataset):
                         force_fornorm=force_array[start_idx_csv:end_idx_csv+1,:]
                         gyro_fornorm=imu_array[start_idx_csv:end_idx_csv+1,:3]
                         acc_fornorm=imu_array[start_idx_csv:end_idx_csv+1,3:]
-                        datalist_fornormalization.append(np.hstack((translation_fornorm[pose_mask[start_idx_csv:end_idx_csv+1],:],
-                                                                                            force_fornorm[force_mask[start_idx_csv:end_idx_csv+1],:],
-                                                                                            gyro_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:],
-                                                                                            acc_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:]))) #translation,force,gyroscope,accelerometer
+
+                        translation_list_fornorm.append(translation_fornorm[pose_mask[start_idx_csv:end_idx_csv+1],:])
+                        force_list_fornorm.append(force_fornorm[force_mask[start_idx_csv:end_idx_csv+1],:])
+                        gyro_list_fornorm.append(gyro_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:])
+                        acc_list_fornorm.append(acc_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:])
 
                         #Read in ultrasound frames and update ultrasound stat tracking vars
                         if (not (self.normalization_method['us']=='basic')) and self.is_normalized['us']:
@@ -219,10 +226,11 @@ class ALIGNDataset(Dataset):
 
                         ###Update masks to be true for all NaN's
                         #Comment this out if we want to display in a notebook to show interpolated values (see test_ALIGNDataset.ipynb)
-                        pose_mask[start_idx_csv:end_idx_csv+1]=np.ones(pose_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
-                        force_mask[start_idx_csv:end_idx_csv+1]=np.ones(force_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
-                        imu_mask[start_idx_csv:end_idx_csv+1]=np.ones(imu_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
-                
+                        if not self.show_interp:
+                            pose_mask[start_idx_csv:end_idx_csv+1]=np.ones(pose_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+                            force_mask[start_idx_csv:end_idx_csv+1]=np.ones(force_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+                            imu_mask[start_idx_csv:end_idx_csv+1]=np.ones(imu_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+                    
             
             
             self.data_by_scan[participant_directory]={
@@ -239,23 +247,27 @@ class ALIGNDataset(Dataset):
             
         #########Compute stats for normalization
         if self.do_compute_stats:
-            datalist_fornormalization=np.concatenate(datalist_fornormalization,axis=0) #translation,force,gyroscope,accelerometer
-            means=np.mean(datalist_fornormalization,axis=0)
-            stds=np.std(datalist_fornormalization,axis=0)
-            maxs=np.max(datalist_fornormalization,axis=0)
-            mins=np.min(datalist_fornormalization,axis=0)
-
+            #We do normalization using pytorch because we might want to access these later in training, it also makes normalizing data easier
+            translation_list_fornorm=np.concatenate(translation_list_fornorm,axis=0)
+            force_list_fornorm=np.concatenate(force_list_fornorm,axis=0)
+            gyro_list_fornorm=np.concatenate(gyro_list_fornorm,axis=0)
+            acc_list_fornorm=np.concatenate(acc_list_fornorm,axis=0)
+            
+            
             #Update stats class var to do normalization in the __getitem__ method, it is a dict of dicts
-            self.stats_for_normalization={'translation':{'mean':means[0:3],'std':stds[0:3],'max':maxs[0:3],'min':mins[0:3]},
-                                        'force':{'mean':means[3:6],'std':stds[3:6],'max':maxs[3:6],'min':mins[3:6]},
-                                        'gyro':{'mean':means[6:9],'std':stds[6:9],'max':maxs[6:9],'min':mins[6:9]},
-                                        'accel':{'mean':means[9:12],'std':stds[9:12],'max':maxs[9:12],'min':mins[9:12]}}
+            self.stats_for_normalization={'translation':{'mean':np.mean(translation_list_fornorm,axis=0),'std':np.std(translation_list_fornorm,axis=0),'max':np.max(translation_list_fornorm,axis=0),'min':np.min(translation_list_fornorm,axis=0)},
+                                        'force':{'mean':np.mean(force_list_fornorm,axis=0),'std':np.std(force_list_fornorm,axis=0),'max':np.max(force_list_fornorm,axis=0),'min':np.min(force_list_fornorm,axis=0)},
+                                        'gyro':{'mean':np.mean(gyro_list_fornorm,axis=0),'std':np.std(gyro_list_fornorm,axis=0),'max':np.max(gyro_list_fornorm,axis=0),'min':np.min(gyro_list_fornorm,axis=0)},
+                                        'accel':{'mean':np.mean(acc_list_fornorm,axis=0),'std':np.std(acc_list_fornorm,axis=0),'max':np.max(acc_list_fornorm,axis=0),'min':np.min(acc_list_fornorm,axis=0)}}
             
             #We add in the ultrasound stats if we are normalizing ultrasound with methods other than basic
             if (not (self.normalization_method['us']=='basic')) and self.is_normalized['us']:
                 us_mean=us_pix_sum/us_pix_count
                 us_std=np.sqrt(us_pix_sum_sq/us_pix_count-(us_mean**2))
-                self.stats_for_normalization.update['us']={'mean':us_mean,'std':us_std,'max':us_max,'min':us_min}
+                self.stats_for_normalization.update['us']={'mean':us_mean,
+                                                           'std':us_std,
+                                                           'max':us_max,
+                                                           'min':us_min}
 
 
 
@@ -264,7 +276,7 @@ class ALIGNDataset(Dataset):
         return torch.cat([torch.zeros((pad_len, *x.shape[1:]), dtype=x.dtype),x], dim=0) #Pad from front (we want sequence length to be from end of sweep)
     
     
-    def normalizeData(self,pose_array,force_array,imu_array):
+    def normalizeData(self,pose_array,force_array,imu_array,us_array):
         #is_normalize={'translation':False,'force':False,'gyroscope':False,'acceleration':False,'us':False},
                  #normalize_method={'translation':'stand','force':'stand','gyro':'stand','accel':'stand','us':'normal'}
         if self.is_normalized['translation']:
@@ -278,8 +290,11 @@ class ALIGNDataset(Dataset):
 
         if self.is_normalized['accel']:
             imu_array[:,3:]=self.pickMethodAndRunNormalization(imu_array[:,3:],self.stats_for_normalization['accel'],self.normalization_method['accel'])
+        
+        if self.is_normalized['us']:
+            us_array=self.pickMethodAndRunNormalization(us_array,self.stats_for_normalization['us'],self.normalization_method['us'])
 
-        return pose_array,force_array,imu_array
+        return pose_array,force_array,imu_array,us_array
 
     def pickMethodAndRunNormalization(self,values,stats_data,method):
         '''
@@ -294,10 +309,13 @@ class ALIGNDataset(Dataset):
             values=(values-stats_data['mean'])/stats_data['std']
             values=np.minimum(values,3*stats_data['std']) #Clamps upper values to 3*std
             values=np.maximum(values,-3*stats_data['std']) #Clamps lower vallues to -3*std
+
         elif method=='clip+lin':
             values=np.minimum(values,0.995*stats_data['max'])
             values=np.maximum(values,0.995*stats_data['min'])
             values=(values-stats_data['min'])/(0.995*stats_data['max']-0.995*stats_data['min'])
+        elif method=='basic':
+            values=values/255.0
         else:
             raise ValueError(f"Unsupported normalization method: {method}")
         
@@ -315,6 +333,7 @@ class ALIGNDataset(Dataset):
         scan_path,start_idx_csv,end_idx_csv,plane_name=self.sequence_metadata[index]
         full_participant_data=self.data_by_scan[scan_path]
 
+        ####Extract Stored Values
         pose_array = full_participant_data['pose_array'][start_idx_csv:end_idx_csv+1]
         force_array = full_participant_data['force_array'][start_idx_csv:end_idx_csv+1]
         imu_array = full_participant_data['imu_array'][start_idx_csv:end_idx_csv+1]
@@ -335,16 +354,17 @@ class ALIGNDataset(Dataset):
         for i in range(start_us_num,end_us_num+1):
             frame=cv2.imread(scan_path+'usframes\\'+str(i)+'.jpg',cv2.IMREAD_GRAYSCALE)
             if frame is None:
-                print('Missing US Frame')
+                if self.verbose:
+                    print('Missing US Frame in: '+scan_path)
                 frame=np.zeros(self.us_framesize,dtype='float32')
             
             frame=cv2.resize(frame,self.us_framesize)
-            us_frames.append(torch.tensor(frame[None,:,:]))
-        us_tensor=torch.stack(us_frames,dim=0) #(N,1,H,W)
+            us_frames.append(frame[None,:,:]) #Numpy array with shape (1,H,W)
+        us_array=np.stack(us_frames,axis=0).astype(dtype='float32') #(N,1,H,W)
 
         ###########Runs Normalization on Data if we are normalizing#########
         #Must normalize before padding because we don't want to change the zero-padding values
-        pose_array,force_array,imu_array=self.normalizeData(pose_array,force_array,imu_array)
+        pose_array,force_array,imu_array,us_array=self.normalizeData(pose_array,force_array,imu_array,us_array)
 
         ###########Padding Sequence if we have global sequence length########
         length=end_idx_csv+1-start_idx_csv
@@ -352,11 +372,13 @@ class ALIGNDataset(Dataset):
         if self.fixed_seq_length is not None:
             if length<self.fixed_seq_length: #Must pad, sequence shorter than fixed sequence length
                 pad_len=self.fixed_seq_length-length
-                us_tensor=self.padWithZeros(us_tensor,pad_len)
-                pose_array=np.pad(pose_array,((0,pad_len),(0,0)),mode='constant')
-                force_array=np.pad(force_array,((0,pad_len),(0,0)),mode='constant')
-                imu_array=np.pad(imu_array,((0,pad_len),(0,0)),mode='constant')
-                time_array=np.pad(time_array,(0,pad_len),mode='constant')
+
+                us_array=np.pad(us_array,((pad_len,0),(0,0),(0,0),(0,0)),mode='constant',constant_values=0)
+
+                pose_array=np.pad(pose_array,((pad_len,0),(0,0)),mode='constant',constant_values=0)
+                force_array=np.pad(force_array,((pad_len,0),(0,0)),mode='constant',constant_values=0)
+                imu_array=np.pad(imu_array,((pad_len,0),(0,0)),mode='constant',constant_values=0)
+                time_array=np.pad(time_array,(pad_len,0),mode='constant',constant_values=0)
 
                 mask=torch.cat([torch.zeros(pad_len,dtype=torch.bool), torch.ones(length,dtype=torch.bool)], dim=0) #Mask for padding
 
@@ -365,7 +387,7 @@ class ALIGNDataset(Dataset):
                 imu_mask = torch.cat([torch.zeros(pad_len, dtype=torch.bool), torch.from_numpy(imu_mask)])
 
             else: #current sequence length is greater than fixed sequence length
-                us_tensor=us_tensor[-self.fixed_seq_length:]
+                us_array=us_array[-self.fixed_seq_length:]
                 pose_array=pose_array[-self.fixed_seq_length:]
                 force_array=force_array[-self.fixed_seq_length:]
                 imu_array=imu_array[-self.fixed_seq_length:]
@@ -382,47 +404,25 @@ class ALIGNDataset(Dataset):
             force_mask = torch.from_numpy(force_mask)
             imu_mask = torch.from_numpy(imu_mask)
 
-        #Convert numpy arrays to torch tensors
-        pose_array=torch.tensor(pose_array,dtype=torch.float32) #(N,7)
-        force_array=torch.tensor(force_array,dtype=torch.float32) #(N,3)
-        imu_array=torch.tensor(imu_array,dtype=torch.float32) #(N,6)
-        time_array=torch.tensor(time_array,dtype=torch.float32)
         
-        return {'pose': pose_array,
-                'force': force_array,
-                'imu': imu_array,
+        #Convert numpy arrays to torch tensors
+        us_tensor=torch.tensor(us_array,dtype=torch.float32)
+
+        pose_tensor=torch.tensor(pose_array,dtype=torch.float32) #(N,7)
+        force_tensor=torch.tensor(force_array,dtype=torch.float32) #(N,3)
+        imu_tensor=torch.tensor(imu_array,dtype=torch.float32) #(N,6)
+        time_tensor=torch.tensor(time_array,dtype=torch.float32)
+        
+        return {'pose': pose_tensor,
+                'force': force_tensor,
+                'imu': imu_tensor,
                 'us_frames': us_tensor,
-                'time': time_array,
+                'time': time_tensor,
                 'pad_mask':mask,
                 'pose_mask': pose_mask,
                 'force_mask': force_mask,
                 'imu_mask': imu_mask,
                 'plane_name': plane_name
                 }
-
-
-
-
-
-            
-
-
-
-
-
-
-                    
-
-
-
-
-
-
-
-
-
-
-
-
 
 
