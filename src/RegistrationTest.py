@@ -13,7 +13,7 @@ DATA_ROOT='E:\\ALIGN_PhantomData\\'
 if __name__=='__main__':
 
     #Init the data loader
-    data_loader_object=Dataloader.Dataloader(DATA_ROOT,ignore_bad_files=True,is_phantom=True)  
+    data_loader_object=Dataloader.Dataloader(DATA_ROOT,ignore_bad_files=False,is_phantom=True)  
     
     
     #Loops for participants and increments to that participant using setParticipant
@@ -49,7 +49,7 @@ if __name__=='__main__':
 
 
             ###################Displaying Results########################
-            fundus_frame=data_loader_object.findFrame('Fundus','leftIR')
+            fundus_frame,is_success=data_loader_object.findFrame('Fundus','leftIR')
             #Brighten image for visualization
             fundus_frame=cv2.convertScaleAbs(fundus_frame,alpha=1,beta=50)
             fundus_frame=cv2.cvtColor(fundus_frame,cv2.COLOR_GRAY2BGR)

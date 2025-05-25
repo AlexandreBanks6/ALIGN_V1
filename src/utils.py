@@ -168,3 +168,13 @@ def interpolateNaNRows(time_array,value_array,nan_mask,start_idx,end_idx,method=
 
     return value_array
 
+#Function to return quat from rotation matrix. Returns 4 NaN's in quat if the rotation matrix is NaN's
+
+def safeRotationToQuat(matrix,scalar_first=True):
+    if np.isnan(matrix).any() or np.isinf(matrix).any():
+        return np.full(4, np.nan)
+    try:
+        quat = R.from_matrix(matrix).as_quat(scalar_first=scalar_first)
+        return quat
+    except (ValueError, np.linalg.LinAlgError):
+        return np.full(4, np.nan)

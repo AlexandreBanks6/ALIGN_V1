@@ -17,7 +17,7 @@ import yaml
 
 #numbers of phantom participants to ignore
 BAD_PHANTOM_PARTICIPANTS=list(range(0,15))+[39,49]
-MAX_PHANTOM_PARTICIPANTS=87 #The number of the final phantom participant
+MAX_PHANTOM_PARTICIPANTS=85 #The number of the final phantom participant
 
 BAD_REAL_PARTICIPANTS=[]
 MAX_REAL_PARTICIPANTS=0
@@ -118,7 +118,7 @@ class Dataloader:
                     return False
             
         #Loads in the .csv
-        csv_file=glob(self.participant_directory+'*.csv')[0] 
+        csv_file=glob(self.participant_directory+'scandata_*.csv')[0] 
         self.csv_data=pd.read_csv(csv_file)
         if self.csv_data.empty:
             return False
@@ -165,7 +165,7 @@ class Dataloader:
                 #self.leftIR_cap=cv2.VideoCapture(video_path)
                 
                 #Open Video with ffmpeg
-                probe=ffmpeg.probe(self.video_path)
+                probe=ffmpeg.probe(self.video_path,cmd='ffprobe')
                 self.video_stream = next((stream for stream in probe['streams'] if stream['codec_type'] == 'video'),None)
                 if self.video_stream is None:
                     print('IR Video Stream Not Detected')
@@ -304,7 +304,6 @@ class Dataloader:
                 if self.us_frame_count>self.us_frame_total or (not success):
                     is_success=False
             if frame_identifier=='index':
-                print(frame_num)
                 frame,success=self.getUSFrameLowLevel(frame_num)
                 self.us_frame_count+=1
                 if self.us_frame_count>self.us_frame_total or (not success):

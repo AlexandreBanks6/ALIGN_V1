@@ -23,7 +23,6 @@ import yaml
 import numpy as np
 import cv2
 from glob import glob
-import ffmpeg
 import torch
 from scipy.spatial.transform import Rotation
 import csv
@@ -63,7 +62,7 @@ if __name__=='__main__':
             ellipsoid_registration_class=Registration.Registration(sweep1,sweep2) #Init registration class
             ellipsoid_registration_class.initMotherFrame(method=1,submethod='RANSAC')
 
-            #####Creates New Directories#####
+            # #####Creates New Directories#####
             preprocessed_usdirectory=data_loader_object.participant_directory+'\\usframes\\'
 
             if not os.path.isdir(preprocessed_usdirectory):
@@ -73,17 +72,17 @@ if __name__=='__main__':
             newcsv_data=[]
             for plane_name,frame_range in data_loader_object.sequence_indices_yaml.items():
                 data_loader_object.setParticipant(load_ir=False,load_us=True,participant_num=i) #Have to re-set to re-set ultrasound video file 
-                if plane_name in ['AC','FL','HC','TCD']: #The plane in the yaml is in the standard plane we are interested in
+                if plane_name in ['FL']:#['AC','FL','HC','TCD']: #The plane in the yaml is in the standard plane we are interested in
                     #Gets start/end index of the sweep before standard plane
                     start_idx,end_idx=frame_range #start_idx and end_idx are the index of the ultrasound frame
 
                     #Loops for us frames up until start_idx because we discard these frames (not most efficient, but direct indexing doesn't work)
-                    for _ in range(0,start_idx):
-                       _,_=data_loader_object.us_stream.read()
+                    for _ in range(0,800):#start_idx):
+                      _,_=data_loader_object.us_stream.read()
 
                     pose_list=[] #Nx7 list, where each row is the quaternion,translation
                     quat_prev=None
-                    for j in range(start_idx,end_idx): #Loops for every sample in the sequence (in US frame sample space)
+                    for j in range(start_idx,start_idx+20): #,end_idx) #Loops for every sample in the sequence (in US frame sample space)
                         #print(j)
                         ########Process Pose########
                         csv_idx=np.where(data_loader_object.us_frame_numbers==j)[0][0]
@@ -99,7 +98,7 @@ if __name__=='__main__':
                         probe_T_mom=utils.invHomogeneousNumpy(cam_T_probetip)@ellipsoid_registration_class.cam_T_mom
 
                         translation=probe_T_mom[:3,3].tolist() #Gets translation component
-                        quat=Rotation.from_matrix(probe_T_mom[:3,:3]).as_quat(scalar_first=True)
+                        quat=utils.safeRotationToQuat(probe_T_mom[:3,:3],scalar_first=True)
 
                         if j>start_idx:
                             #Prevent sign flipping between quaternions
@@ -123,9 +122,9 @@ if __name__=='__main__':
                             #Converts to grayscale
                             us_frame=cv2.cvtColor(us_frame,cv2.COLOR_BGR2GRAY)
                             #print(us_frame.shape)
-                            cv2.imwrite(preprocessed_usdirectory+str(j)+'.jpg',us_frame)
-                            #cv2.imshow('US Frame',us_frame)
-                            #cv2.waitKey(1)
+                            #cv2.imwrite(preprocessed_usdirectory+str(j)+'.jpg',us_frame)
+                            cv2.imshow('US Frame',us_frame)
+                            cv2.waitKey(30)
                     
 
                     pose_array=np.array(pose_list,dtype='float32')
@@ -156,27 +155,27 @@ if __name__=='__main__':
 
                     #Combine arrays that are written to the .csv                   
                     empty_col=np.full((time_array.shape[0],1),'')
-                    combined_array=np.hstack((time_array,empty_col,pose_array,empty_col,force_array,empty_col,imu_array))
+            #         combined_array=np.hstack((time_array,empty_col,pose_array,empty_col,force_array,empty_col,imu_array))
 
-                    #Update the array holding all the data that will be stored to new csv
-                    if len(newcsv_data)==0:
-                        newcsv_data=combined_array
-                    else:
-                        newcsv_data=np.vstack((newcsv_data,combined_array)) #Adds combined array below the new_csv data
+            #         #Update the array holding all the data that will be stored to new csv
+            #         if len(newcsv_data)==0:
+            #             newcsv_data=combined_array
+            #         else:
+            #             newcsv_data=np.vstack((newcsv_data,combined_array)) #Adds combined array below the new_csv data
             
-            #########Saves the csv data to the pre-processed csv##########
-            cam_T_mom_list=utils.convertHomogeneousToCSVROW(ellipsoid_registration_class.cam_T_mom)
-            cam_T_mom_list=["cam_T_mom:,"]+cam_T_mom_list
+            # #########Saves the csv data to the pre-processed csv##########
+            # cam_T_mom_list=utils.convertHomogeneousToCSVROW(ellipsoid_registration_class.cam_T_mom)
+            # cam_T_mom_list=["cam_T_mom:,"]+cam_T_mom_list
             
-            with open(data_loader_object.participant_directory+'preprocessed.csv',mode='w',newline='') as out_file:
-                writer=csv.writer(out_file)
-                writer.writerow(PREPROCESSED_CSV_HEADER.split(sep=','))
-                writer.writerow("")
-                writer.writerow(cam_T_mom_list)
-                writer.writerow("")
-                for row in newcsv_data:
-                    writer.writerow(row.tolist())
-                out_file.close()
+            # with open(data_loader_object.participant_directory+'preprocessed.csv',mode='w',newline='') as out_file:
+            #     writer=csv.writer(out_file)
+            #     writer.writerow(PREPROCESSED_CSV_HEADER.split(sep=','))
+            #     writer.writerow("")
+            #     writer.writerow(cam_T_mom_list)
+            #     writer.writerow("")
+            #     for row in newcsv_data:
+            #         writer.writerow(row.tolist())
+            #     out_file.close()
                     
                     
 
