@@ -16,27 +16,29 @@ the probe is in motion (in between freezing for annotation).
 import utils
 from ParticipantRegistration import Registration
 import Dataloader
+import OpticalCharacterRec
 
-import pandas as pd
+
 import os
-import yaml
 import numpy as np
 import cv2
 from glob import glob
-import torch
 from scipy.spatial.transform import Rotation
-import csv
+
+#Used for optical character recognition
 
 PREPROCESSED_CSV_HEADER="System Time,Run Time (seconds),Depth Frame #,US Frame #,\
 PROBE_T_MOM:,qw,qx,qy,qz,Tx,Ty,Tz,FORCE:,fx,fy,fz,IMU:,g0,g1,g2,a0,a1,a2"
 
 DATA_ROOT='E:\\ALIGN_PhantomData\\'
 
-#######Crop Metadata out of US frames
-CROP_X_MIN=330
-CROP_X_MAX=1175
-CROP_Y_MIN=100
-CROP_Y_MAX=740
+#######Crop To Only US frame Part of Image
+CROP_X_MIN=270
+CROP_X_MAX=1180
+CROP_Y_MIN=85
+CROP_Y_MAX=750
+
+NUMBOX_XMAX=60
 
 LETTERREMOVE_X_MIN=330
 LETTERREMOVE_X_MAX=510
@@ -46,8 +48,11 @@ LETTERREMOVE_Y_MAX=225
 US_FRAME_HEIGHT=800 #Enforces this width and height of original ultrasound video. Note: no reshaping is being done
 US_FRAME_WIDTH=1280
 
+
+
 if __name__=='__main__':
     data_loader_object=Dataloader.Dataloader(DATA_ROOT,ignore_bad_files=False,is_phantom=True)
+    OCR_Obj=OpticalCharacterRec.OCR()
     #Loops for participants and increments to that participant using setParticipant
     for i in range(0,Dataloader.MAX_PHANTOM_PARTICIPANTS+1):
         is_data=data_loader_object.setParticipant(load_ir=False,load_us=False,participant_num=i) #Increments participant
@@ -77,12 +82,12 @@ if __name__=='__main__':
                     start_idx,end_idx=frame_range #start_idx and end_idx are the index of the ultrasound frame
 
                     #Loops for us frames up until start_idx because we discard these frames (not most efficient, but direct indexing doesn't work)
-                    for _ in range(0,800):#start_idx):
+                    for _ in range(0,start_idx):
                       _,_=data_loader_object.us_stream.read()
 
                     pose_list=[] #Nx7 list, where each row is the quaternion,translation
                     quat_prev=None
-                    for j in range(start_idx,start_idx+20): #,end_idx) #Loops for every sample in the sequence (in US frame sample space)
+                    for j in range(start_idx,end_idx): #Loops for every sample in the sequence (in US frame sample space)
                         #print(j)
                         ########Process Pose########
                         csv_idx=np.where(data_loader_object.us_frame_numbers==j)[0][0]
@@ -112,19 +117,27 @@ if __name__=='__main__':
 
                         #########Process US Frames########
                         success,us_frame=data_loader_object.us_stream.read()
+
                         if success:
+                            if i==76 or i==77 or i==78: #These US frames had different size
+                                us_frame=cv2.resize(us_frame,(US_FRAME_WIDTH,US_FRAME_HEIGHT),interpolation=cv2.INTER_LINEAR) #Enforces the US frame to a specific size (so that cropping is correct)
+                            #us_frame[LETTERREMOVE_Y_MIN:LETTERREMOVE_Y_MAX,LETTERREMOVE_X_MIN:LETTERREMOVE_X_MAX]=(0,0,0) #Makes the part where the depth shows up all black
+                            us_frame=us_frame[CROP_Y_MIN:CROP_Y_MAX,CROP_X_MIN:CROP_X_MAX] #Crops the image to only be the US part
+                            us_frame=cv2.cvtColor(us_frame,cv2.COLOR_BGR2GRAY) #Converts to grayscale
+
+                            #Running OCR
+                            if j==start_idx: #Inits OCR object if first frame of sequence
+                                OCR_Obj.initSequence(us_frame,NUMBOX_XMAX,diff_thresh=1)
+                            else:
+                                OCR_Obj.updateTextRegionsInNumbox(us_frame)
+
+                            us_frame_ocr=OCR_Obj.modifyTextRegions(us_frame)
                             
-                            us_frame=cv2.resize(us_frame,(US_FRAME_WIDTH,US_FRAME_HEIGHT),interpolation=cv2.INTER_LINEAR) #Enforces the US frame to a specific size (so that cropping is correct)
-                            #Makes the part where the depth shows up all black
-                            us_frame[LETTERREMOVE_Y_MIN:LETTERREMOVE_Y_MAX,LETTERREMOVE_X_MIN:LETTERREMOVE_X_MAX]=(0,0,0)
-                            #Crops the image to only be the US part
-                            us_frame=us_frame[CROP_Y_MIN:CROP_Y_MAX,CROP_X_MIN:CROP_X_MAX]
-                            #Converts to grayscale
-                            us_frame=cv2.cvtColor(us_frame,cv2.COLOR_BGR2GRAY)
-                            #print(us_frame.shape)
-                            #cv2.imwrite(preprocessed_usdirectory+str(j)+'.jpg',us_frame)
-                            cv2.imshow('US Frame',us_frame)
-                            cv2.waitKey(30)
+                            cv2.imwrite(preprocessed_usdirectory+str(j)+'.jpg',us_frame_ocr)
+                            # cv2.imshow('US Frame OCR',us_frame_ocr)
+                            # cv2.imshow('US Frame Processed',us_frame)
+                            # cv2.imshow('US Frame OG',us_frame_og)
+                            # cv2.waitKey(1)
                     
 
                     pose_array=np.array(pose_list,dtype='float32')
