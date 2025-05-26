@@ -87,7 +87,7 @@ class Dataloader:
              return True
                 
 
-    def setParticipant(self,load_ir=True,load_us=False,participant_num=None):
+    def setParticipant(self,load_ir=True,load_us=False,participant_num=None,load_yaml=True):
         #Increments filename to the next participant and opens the csv in a pandas frame
         if participant_num is None:
             self.participant_num+=1 
@@ -149,10 +149,10 @@ class Dataloader:
         self.rightcam_mtx[1,:]=calib_params[3:6]
         self.rightcam_mtx[2,:]=calib_params[6:9]
         self.rightcam_dst=np.array(calib_params[9:14],dtype='float32')
-
-        with open(self.participant_directory+'FrameSeq.yaml','r') as f:
-            self.sequence_indices_yaml=yaml.safe_load(f) #Gets start/end sequence for every standard plane type
-            f.close()
+        if load_yaml:
+            with open(self.participant_directory+'FrameSeq.yaml','r') as f:
+                self.sequence_indices_yaml=yaml.safe_load(f) #Gets start/end sequence for every standard plane type
+                f.close()
     
         if load_ir:
 

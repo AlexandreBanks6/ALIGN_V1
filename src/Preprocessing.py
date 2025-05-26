@@ -24,6 +24,7 @@ import numpy as np
 import cv2
 from glob import glob
 from scipy.spatial.transform import Rotation
+import csv
 
 #Used for optical character recognition
 
@@ -55,7 +56,7 @@ if __name__=='__main__':
     OCR_Obj=OpticalCharacterRec.OCR()
     #Loops for participants and increments to that participant using setParticipant
     for i in range(0,Dataloader.MAX_PHANTOM_PARTICIPANTS+1):
-        is_data=data_loader_object.setParticipant(load_ir=False,load_us=False,participant_num=i) #Increments participant
+        is_data=data_loader_object.setParticipant(load_ir=False,load_us=False,participant_num=i,load_yaml=True) #Increments participant
 
 
         if is_data:
@@ -127,12 +128,12 @@ if __name__=='__main__':
 
                             #Running OCR
                             if j==start_idx: #Inits OCR object if first frame of sequence
-                                OCR_Obj.initSequence(us_frame,NUMBOX_XMAX,diff_thresh=1)
+                                OCR_Obj.initSequence(us_frame.copy(),NUMBOX_XMAX,diff_thresh=1)
                             else:
-                                OCR_Obj.updateTextRegionsInNumbox(us_frame)
+                                OCR_Obj.updateTextRegionsInNumbox(us_frame.copy())
 
-                            us_frame_ocr=OCR_Obj.modifyTextRegions(us_frame)
-                            
+                            us_frame_ocr=OCR_Obj.modifyTextRegions(us_frame.copy())
+
                             cv2.imwrite(preprocessed_usdirectory+str(j)+'.jpg',us_frame_ocr)
                             # cv2.imshow('US Frame OCR',us_frame_ocr)
                             # cv2.imshow('US Frame Processed',us_frame)
@@ -168,27 +169,27 @@ if __name__=='__main__':
 
                     #Combine arrays that are written to the .csv                   
                     empty_col=np.full((time_array.shape[0],1),'')
-            #         combined_array=np.hstack((time_array,empty_col,pose_array,empty_col,force_array,empty_col,imu_array))
+                    combined_array=np.hstack((time_array,empty_col,pose_array,empty_col,force_array,empty_col,imu_array))
 
-            #         #Update the array holding all the data that will be stored to new csv
-            #         if len(newcsv_data)==0:
-            #             newcsv_data=combined_array
-            #         else:
-            #             newcsv_data=np.vstack((newcsv_data,combined_array)) #Adds combined array below the new_csv data
+                    #Update the array holding all the data that will be stored to new csv
+                    if len(newcsv_data)==0:
+                        newcsv_data=combined_array
+                    else:
+                        newcsv_data=np.vstack((newcsv_data,combined_array)) #Adds combined array below the new_csv data
             
-            # #########Saves the csv data to the pre-processed csv##########
-            # cam_T_mom_list=utils.convertHomogeneousToCSVROW(ellipsoid_registration_class.cam_T_mom)
-            # cam_T_mom_list=["cam_T_mom:,"]+cam_T_mom_list
+            #########Saves the csv data to the pre-processed csv##########
+            cam_T_mom_list=utils.convertHomogeneousToCSVROW(ellipsoid_registration_class.cam_T_mom)
+            cam_T_mom_list=["cam_T_mom:,"]+cam_T_mom_list
             
-            # with open(data_loader_object.participant_directory+'preprocessed.csv',mode='w',newline='') as out_file:
-            #     writer=csv.writer(out_file)
-            #     writer.writerow(PREPROCESSED_CSV_HEADER.split(sep=','))
-            #     writer.writerow("")
-            #     writer.writerow(cam_T_mom_list)
-            #     writer.writerow("")
-            #     for row in newcsv_data:
-            #         writer.writerow(row.tolist())
-            #     out_file.close()
+            with open(data_loader_object.participant_directory+'preprocessed.csv',mode='w',newline='') as out_file:
+                writer=csv.writer(out_file)
+                writer.writerow(PREPROCESSED_CSV_HEADER.split(sep=','))
+                writer.writerow("")
+                writer.writerow(cam_T_mom_list)
+                writer.writerow("")
+                for row in newcsv_data:
+                    writer.writerow(row.tolist())
+                out_file.close()
                     
                     
 

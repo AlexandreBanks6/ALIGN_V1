@@ -257,8 +257,8 @@ if __name__=='__main__':
     #Init the data loader
     data_loader_object=Dataloader.Dataloader(DATA_ROOT,ignore_bad_files=False,is_phantom=True)
 
-    for i in range(81,Dataloader.MAX_PHANTOM_PARTICIPANTS+1): #Change first number to participant number we want to start from
-        is_data=data_loader_object.setParticipant(load_ir=False,load_us=True,participant_num=i) #Increments participant
+    for i in range(91,Dataloader.MAX_PHANTOM_PARTICIPANTS+1): #Change first number to participant number we want to start from
+        is_data=data_loader_object.setParticipant(load_ir=False,load_us=True,participant_num=i,load_yaml=False) #Increments participant
         if is_data:
             #Participant we are analyzing
             print("**********************************************")
