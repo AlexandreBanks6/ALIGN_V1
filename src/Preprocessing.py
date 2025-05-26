@@ -35,7 +35,7 @@ DATA_ROOT='E:\\ALIGN_PhantomData\\'
 
 #######Crop To Only US frame Part of Image
 CROP_X_MIN=270
-CROP_X_MAX=1180
+CROP_X_MAX=1280 #Don't trimp any from the right
 CROP_Y_MIN=85
 CROP_Y_MAX=750
 
@@ -55,7 +55,7 @@ if __name__=='__main__':
     data_loader_object=Dataloader.Dataloader(DATA_ROOT,ignore_bad_files=False,is_phantom=True)
     OCR_Obj=OpticalCharacterRec.OCR()
     #Loops for participants and increments to that participant using setParticipant
-    for i in range(0,Dataloader.MAX_PHANTOM_PARTICIPANTS+1):
+    for i in range(1,Dataloader.MAX_PHANTOM_PARTICIPANTS+1):
         is_data=data_loader_object.setParticipant(load_ir=False,load_us=False,participant_num=i,load_yaml=True) #Increments participant
 
 
@@ -78,7 +78,7 @@ if __name__=='__main__':
             newcsv_data=[]
             for plane_name,frame_range in data_loader_object.sequence_indices_yaml.items():
                 data_loader_object.setParticipant(load_ir=False,load_us=True,participant_num=i) #Have to re-set to re-set ultrasound video file 
-                if plane_name in ['FL']:#['AC','FL','HC','TCD']: #The plane in the yaml is in the standard plane we are interested in
+                if plane_name in ['AC','FL','HC','TCD']: #The plane in the yaml is in the standard plane we are interested in
                     #Gets start/end index of the sweep before standard plane
                     start_idx,end_idx=frame_range #start_idx and end_idx are the index of the ultrasound frame
 
@@ -125,6 +125,7 @@ if __name__=='__main__':
                             #us_frame[LETTERREMOVE_Y_MIN:LETTERREMOVE_Y_MAX,LETTERREMOVE_X_MIN:LETTERREMOVE_X_MAX]=(0,0,0) #Makes the part where the depth shows up all black
                             us_frame=us_frame[CROP_Y_MIN:CROP_Y_MAX,CROP_X_MIN:CROP_X_MAX] #Crops the image to only be the US part
                             us_frame=cv2.cvtColor(us_frame,cv2.COLOR_BGR2GRAY) #Converts to grayscale
+                            #cv2.imshow('US Frame OG',us_frame)
 
                             #Running OCR
                             if j==start_idx: #Inits OCR object if first frame of sequence
@@ -135,10 +136,10 @@ if __name__=='__main__':
                             us_frame_ocr=OCR_Obj.modifyTextRegions(us_frame.copy())
 
                             cv2.imwrite(preprocessed_usdirectory+str(j)+'.jpg',us_frame_ocr)
-                            # cv2.imshow('US Frame OCR',us_frame_ocr)
-                            # cv2.imshow('US Frame Processed',us_frame)
-                            # cv2.imshow('US Frame OG',us_frame_og)
-                            # cv2.waitKey(1)
+                            #cv2.imshow('US Frame OCR',us_frame_ocr)
+                            #cv2.imshow('US Frame Processed',us_frame)
+                            
+                            #cv2.waitKey(1)
                     
 
                     pose_array=np.array(pose_list,dtype='float32')

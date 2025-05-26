@@ -6,7 +6,7 @@ class OCR:
     def __init__(self):
         self.reader=easyocr.Reader(['en'],gpu=True)
 
-    def initSequence(self,us_frame,numbox_xmax,diff_thresh=10):
+    def initSequence(self,us_frame,numbox_xmax,diff_thresh=1):
         '''
         us_frame: Entire ultrasound image
         numbox_xmax: value representing how far to right (x max) the strip of the image where the numbers are.
@@ -16,10 +16,10 @@ class OCR:
         #Gets text (that is permanent location) outside the strip with the numbers
         self.us_height,self.us_width=us_frame.shape
         image_outsidenumbox=us_frame[0:self.us_height,numbox_xmax:self.us_width]
-        self.textregions_outsidenumbox=self.reader.readtext(image_outsidenumbox,min_size=1)
+        self.textregions_outsidenumbox=self.reader.readtext(image_outsidenumbox,min_size=1,text_threshold=0.2)
 
         self.past_imagenumbox=us_frame[0:self.us_height,0:numbox_xmax]
-        self.textregions_insidenumbox=self.reader.readtext(self.past_imagenumbox,min_size=1)
+        self.textregions_insidenumbox=self.reader.readtext(self.past_imagenumbox,min_size=1,text_threshold=0.2)
 
         self.numbox_xmax=numbox_xmax
         self.diff_thresh=diff_thresh
@@ -31,13 +31,14 @@ class OCR:
         #Checks if the image inside the number box region has changed at all
         image_diff=cv2.absdiff(image_numbox,self.past_imagenumbox)
         if np.mean(image_diff)>self.diff_thresh:
-            self.textregions_insidenumbox=self.reader.readtext(image_numbox,min_size=1)
+            self.textregions_insidenumbox=self.reader.readtext(image_numbox,min_size=1,text_threshold=0.2)
             self.past_imagenumbox=image_numbox.copy()
 
         #Re-runs on rest of image every twenty frames
-        if self.frame_count>7: #Re-runs every ~1/4 second
+        if self.frame_count>5: #Re-runs on entire image every ~1/6 second
+        # Actually, run on every frame
             image_outsidenumbox=us_frame[0:self.us_height,self.numbox_xmax:self.us_width]
-            self.textregions_outsidenumbox=self.reader.readtext(image_outsidenumbox,min_size=1)
+            self.textregions_outsidenumbox=self.reader.readtext(image_outsidenumbox,min_size=1,text_threshold=0.2)
             self.frame_count=0
         else:
             self.frame_count+=1
