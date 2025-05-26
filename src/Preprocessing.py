@@ -1,7 +1,7 @@
 '''
 Description: Pre-processes data and stored on hard-drive. Creates a "preprocessed" subdirectory
 in each phantom data folder. Creates a .csv with processed pose, force, and IMU. Also stores cam_T_mom registration.
-Pose is converted to probe_T_mom and then converted to quaternion/translation representation. 
+Pose is converted to mom_T_probe and then converted to quaternion/translation representation. 
 Raw IMU readings are converted to real units.
 US frames are stored in sub-sub directory preprocessed>usframes as separated png. PNG's are cropped
 to remove the information around the US image and just store the image.
@@ -29,7 +29,7 @@ import csv
 #Used for optical character recognition
 
 PREPROCESSED_CSV_HEADER="System Time,Run Time (seconds),Depth Frame #,US Frame #,\
-PROBE_T_MOM:,qw,qx,qy,qz,Tx,Ty,Tz,FORCE:,fx,fy,fz,IMU:,g0,g1,g2,a0,a1,a2"
+MOM_T_PROBE:,qw,qx,qy,qz,Tx,Ty,Tz,FORCE:,fx,fy,fz,IMU:,g0,g1,g2,a0,a1,a2"
 
 DATA_ROOT='E:\\ALIGN_PhantomData\\'
 
@@ -55,7 +55,7 @@ if __name__=='__main__':
     data_loader_object=Dataloader.Dataloader(DATA_ROOT,ignore_bad_files=False,is_phantom=True)
     OCR_Obj=OpticalCharacterRec.OCR()
     #Loops for participants and increments to that participant using setParticipant
-    for i in range(1,Dataloader.MAX_PHANTOM_PARTICIPANTS+1):
+    for i in range(0,Dataloader.MAX_PHANTOM_PARTICIPANTS+1):
         is_data=data_loader_object.setParticipant(load_ir=False,load_us=False,participant_num=i,load_yaml=True) #Increments participant
 
 
@@ -101,10 +101,10 @@ if __name__=='__main__':
                         #Get the pose, apply transforms, convert rotation to quaternion
                         cam_T_probeappendage=utils.convertRowToHomo(row_new)
                         cam_T_probetip=utils.EnforceOrthogonalityNumpy_FullTransform(cam_T_probeappendage)@utils.appendage_T_probetip
-                        probe_T_mom=utils.invHomogeneousNumpy(cam_T_probetip)@ellipsoid_registration_class.cam_T_mom
+                        mom_T_probe=utils.invHomogeneousNumpy(ellipsoid_registration_class.cam_T_mom)@cam_T_probetip
 
-                        translation=probe_T_mom[:3,3].tolist() #Gets translation component
-                        quat=utils.safeRotationToQuat(probe_T_mom[:3,:3],scalar_first=True)
+                        translation=mom_T_probe[:3,3].tolist() #Gets translation component
+                        quat=utils.safeRotationToQuat(mom_T_probe[:3,:3],scalar_first=True)
 
                         if j>start_idx:
                             #Prevent sign flipping between quaternions
