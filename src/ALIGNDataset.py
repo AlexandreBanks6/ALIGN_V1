@@ -14,6 +14,7 @@ from glob import glob
 import torch
 from torch.utils.data.dataset import Dataset
 import utils
+from collections import defaultdict
 
 
 class ALIGNDataset(Dataset):
@@ -23,6 +24,7 @@ class ALIGNDataset(Dataset):
                  is_reject=False,rejectseq_perc={'pose':0.14,'force':0.12,'imu':0.25},end_seq_reject_perc=0.05,
                  is_normalize={'translation':False,'force':False,'gyro':False,'accel':False,'us':False},
                  normalize_method={'translation':'stand','force':'stand','gyro':'stand','accel':'stand','us':'basic'},
+                 normalize_perSP=True,
                  verbose=False,show_interp=False):
         '''
         data_root (string): main directory where scans are
@@ -39,6 +41,7 @@ class ALIGNDataset(Dataset):
         normalize_method (dict of floats): 'stand'= subtract mean & divide by std. 'lin'= subtract min divide by (max-min) range. 'stand+clip'=standardize, then clip values outside +-3*std.
         'clip+lin'= clip values higher/less than 0.995*min and 0.995*max.
         For ultrasound, 'basic'=divide by 255.
+        normalize_perSP (bool): We normalize data based on stats from the particular standard plane, not across all standard planes.
         verbose (bool): Whether we print errors
         show_interp (bool): Whether we are doing data visualization and want to use the mask to indicate interpolation values. Leave false for training.
         '''
@@ -56,6 +59,7 @@ class ALIGNDataset(Dataset):
         self.rejectseq_perc=rejectseq_perc
         self.end_seq_reject_perc=end_seq_reject_perc
         self.normalization_method=normalize_method
+        self.normalize_perSP=normalize_perSP
         self.verbose=verbose
         self.show_interp=show_interp
 
@@ -64,7 +68,7 @@ class ALIGNDataset(Dataset):
         self.sequence_metadata=[] #List containing scan_path,start_idx,end_idx (length is number of sequences (so number of scans times number of standard planes))
         #Sequences include us frames, pose, force and imu
 
-        self.stats_for_normalization=None
+        self.stats_for_normalization={}
         self.do_compute_stats = any(self.is_normalized[k] for k in ['translation', 'force', 'gyro', 'accel'])
 
         #Loads data from .csv's and defines the sequences
@@ -74,17 +78,18 @@ class ALIGNDataset(Dataset):
 
         #####Lists used to store values over entire dataset, not stored in memory, just for computing stats to do normalization######
         if self.do_compute_stats:
-            translation_list_fornorm=[]
-            force_list_fornorm=[]
-            gyro_list_fornorm=[]
-            acc_list_fornorm=[]
 
-            #Values to compute statistics for ultrasound frames for later normalization
-            us_pix_sum=np.float64(0.0) #Total sum of all pixel values across entire dataset (N in stats)
-            us_pix_sum_sq=np.float64(0.0) #Used to compute X^2 of E(X^2) => expected value of X^2
-            us_min=np.float64(100000)
-            us_max=np.float64(-100000)
-            us_pix_count=np.int64(0)
+            #####Creates dictionary to store the stats tracking vars
+
+            #We accumulate stats per standard plane type
+            stats_accumulator=defaultdict(lambda: {
+                'translation': self.makeStatsDict(statsdim=3),
+                'force': self.makeStatsDict(statsdim=3),
+                'gyro': self.makeStatsDict(statsdim=3),
+                'accel': self.makeStatsDict(statsdim=3),
+                'us': self.makeStatsDict(statsdim=1)
+            })
+
 
 
         for i in self.participants_num: #Loops for all the participants indicated in participants_num
@@ -178,15 +183,26 @@ class ALIGNDataset(Dataset):
 
                     ######Update the datalist that we use to compute stats to do normalization later#######
                     if self.do_compute_stats:
+                        key = plane_name if self.normalize_perSP else 'global'
+
+                        #Extract data
                         translation_fornorm=pose_array[start_idx_csv:end_idx_csv+1,4:]
                         force_fornorm=force_array[start_idx_csv:end_idx_csv+1,:]
                         gyro_fornorm=imu_array[start_idx_csv:end_idx_csv+1,:3]
                         acc_fornorm=imu_array[start_idx_csv:end_idx_csv+1,3:]
 
-                        translation_list_fornorm.append(translation_fornorm[pose_mask[start_idx_csv:end_idx_csv+1],:])
-                        force_list_fornorm.append(force_fornorm[force_mask[start_idx_csv:end_idx_csv+1],:])
-                        gyro_list_fornorm.append(gyro_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:])
-                        acc_list_fornorm.append(acc_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:])
+                        #Run per-sequence stat tracking vars
+                        stats=stats_accumulator[key]['translation']
+                        stats_accumulator[key]['translation']=self.updateStatsDictSignal(translation_fornorm[pose_mask[start_idx_csv:end_idx_csv+1],:],stats)
+
+                        stats=stats_accumulator[key]['force']
+                        stats_accumulator[key]['force']=self.updateStatsDictSignal(force_fornorm[force_mask[start_idx_csv:end_idx_csv+1],:],stats)
+
+                        stats=stats_accumulator[key]['gyro']
+                        stats_accumulator[key]['gyro']=self.updateStatsDictSignal(gyro_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:],stats)
+
+                        stats=stats_accumulator[key]['accel']
+                        stats_accumulator[key]['accel']=self.updateStatsDictSignal(acc_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:],stats)
 
                         #Read in ultrasound frames and update ultrasound stat tracking vars
                         if (not (self.normalization_method['us']=='basic')) and self.is_normalized['us']:
@@ -200,11 +216,10 @@ class ALIGNDataset(Dataset):
                                     continue                                    
                                 
                                 frame=cv2.resize(frame,self.us_framesize)
-                                us_pix_sum+=frame.sum()
-                                us_pix_sum_sq+=(frame**2).sum()
-                                us_min=min(us_min,frame.min())
-                                us_max=min(us_max,frame.max())
-                                us_pix_count+=(frame.shape[0]*frame.shape[1])
+
+                                stats = stats_accumulator[key]['us']
+                                stats_accumulator[key]['us']=self.updateStatsDictUS(frame,stats)
+                                
                                                              
                         
 
@@ -247,52 +262,73 @@ class ALIGNDataset(Dataset):
             
         #########Compute stats for normalization
         if self.do_compute_stats:
-            #We do normalization using pytorch because we might want to access these later in training, it also makes normalizing data easier
-            translation_list_fornorm=np.concatenate(translation_list_fornorm,axis=0)
-            force_list_fornorm=np.concatenate(force_list_fornorm,axis=0)
-            gyro_list_fornorm=np.concatenate(gyro_list_fornorm,axis=0)
-            acc_list_fornorm=np.concatenate(acc_list_fornorm,axis=0)
+
+            target_sps=self.standard_planes if self.normalize_perSP else ['global'] #Are we separating stats for normalization per standard plane type of doing normalization globally
             
-            
-            #Update stats class var to do normalization in the __getitem__ method, it is a dict of dicts
-            self.stats_for_normalization={'translation':{'mean':np.mean(translation_list_fornorm,axis=0),'std':np.std(translation_list_fornorm,axis=0),'max':np.max(translation_list_fornorm,axis=0),'min':np.min(translation_list_fornorm,axis=0)},
-                                        'force':{'mean':np.mean(force_list_fornorm,axis=0),'std':np.std(force_list_fornorm,axis=0),'max':np.max(force_list_fornorm,axis=0),'min':np.min(force_list_fornorm,axis=0)},
-                                        'gyro':{'mean':np.mean(gyro_list_fornorm,axis=0),'std':np.std(gyro_list_fornorm,axis=0),'max':np.max(gyro_list_fornorm,axis=0),'min':np.min(gyro_list_fornorm,axis=0)},
-                                        'accel':{'mean':np.mean(acc_list_fornorm,axis=0),'std':np.std(acc_list_fornorm,axis=0),'max':np.max(acc_list_fornorm,axis=0),'min':np.min(acc_list_fornorm,axis=0)}}
-            
-            #We add in the ultrasound stats if we are normalizing ultrasound with methods other than basic
-            if (not (self.normalization_method['us']=='basic')) and self.is_normalized['us']:
-                us_mean=us_pix_sum/us_pix_count
-                us_std=np.sqrt(us_pix_sum_sq/us_pix_count-(us_mean**2))
-                self.stats_for_normalization.update['us']={'mean':us_mean,
-                                                           'std':us_std,
-                                                           'max':us_max,
-                                                           'min':us_min}
+            for key in target_sps:
+                self.stats_for_normalization[key]={} #Initialize the dictionary at the key (sp)
+                for signal in ['translation','force','gyro','accel','us']:
+                    if (signal != 'us') or (signal == 'us' and self.normalization_method['us']!='basic'): #Only run stats on ultrasound if we are using a method different than basic (divide by 255)
+                        stat_vars=stats_accumulator[key][signal]
+                        mean_val=stat_vars['sum']/stat_vars['count']                    
+                        std_val=np.sqrt(np.maximum(stat_vars['sum_sq']/stat_vars['count']-(mean_val**2),0.0))
+                        self.stats_for_normalization[key][signal]={
+                            'mean':mean_val,
+                            'std':std_val,
+                            'max':stat_vars['max'],
+                            'min':stat_vars['min']
+                        }
 
 
-
-
+    def makeStatsDict(self,statsdim=3):
+        #Used to initialize dictionary where we store the per-sequence values to then compute the global stats
+        return{
+            'sum': np.zeros(statsdim,dtype='float32'),
+            'sum_sq': np.zeros(statsdim,dtype='float32'),
+            'min': np.full(statsdim,100000,dtype='float32'),
+            'max': np.full(statsdim,-100000,dtype='float32'),
+            'count':0
+        }
+    def updateStatsDictSignal(self,data,stats_accumulator):
+        stats_accumulator['sum'] += np.sum(data, axis=0)
+        stats_accumulator['sum_sq'] += np.sum(data**2, axis=0)
+        stats_accumulator['min'] = np.minimum(stats_accumulator['min'], np.min(data, axis=0))
+        stats_accumulator['max'] = np.maximum(stats_accumulator['max'], np.max(data, axis=0))
+        stats_accumulator['count'] += data.shape[0]
+        return stats_accumulator
+    
+    def updateStatsDictUS(self,frame,stats_accumulator):
+        stats_accumulator['sum'] += frame.sum()
+        stats_accumulator['sum_sq'] +=(frame**2).sum()
+        stats_accumulator['min'] = min(stats_accumulator['min'],frame.min())
+        stats_accumulator['max'] = max(stats_accumulator['max'],frame.max())
+        stats_accumulator['count'] += (frame.shape[0]*frame.shape[1])
+        return stats_accumulator
+    
     def padWithZeros(self,x,pad_len):
-        return torch.cat([torch.zeros((pad_len, *x.shape[1:]), dtype=x.dtype),x], dim=0) #Pad from front (we want sequence length to be from end of sweep)
+        return torch.cat([torch.zeros((pad_len, *x.shape[1:]), dtype=x.dtype),x], dim=0) #Pad from front (we want sequence length to be from end of sweep)    
     
     
-    def normalizeData(self,pose_array,force_array,imu_array,us_array):
+    def normalizeData(self,pose_array,force_array,imu_array,us_array,plane_name):
         #is_normalize={'translation':False,'force':False,'gyroscope':False,'acceleration':False,'us':False},
                  #normalize_method={'translation':'stand','force':'stand','gyro':'stand','accel':'stand','us':'normal'}
+        #The key that we use to get the stats
+        key = plane_name if self.normalize_perSP else 'global'
+        
         if self.is_normalized['translation']:
-            pose_array[:,4:]=self.pickMethodAndRunNormalization(pose_array[:,4:],self.stats_for_normalization['translation'],self.normalization_method['translation'])
+            pose_array[:,4:]=self.pickMethodAndRunNormalization(pose_array[:,4:],self.stats_for_normalization[key]['translation'],self.normalization_method['translation'])
 
         if self.is_normalized['force']:
-           force_array=self.pickMethodAndRunNormalization(force_array,self.stats_for_normalization['force'],self.normalization_method['force'])
+           force_array=self.pickMethodAndRunNormalization(force_array,self.stats_for_normalization[key]['force'],self.normalization_method['force'])
 
         if self.is_normalized['gyro']:
-            imu_array[:,:3]=self.pickMethodAndRunNormalization(imu_array[:,:3],self.stats_for_normalization['gyro'],self.normalization_method['gyro'])
+            imu_array[:,:3]=self.pickMethodAndRunNormalization(imu_array[:,:3],self.stats_for_normalization[key]['gyro'],self.normalization_method['gyro'])
 
         if self.is_normalized['accel']:
-            imu_array[:,3:]=self.pickMethodAndRunNormalization(imu_array[:,3:],self.stats_for_normalization['accel'],self.normalization_method['accel'])
+            imu_array[:,3:]=self.pickMethodAndRunNormalization(imu_array[:,3:],self.stats_for_normalization[key]['accel'],self.normalization_method['accel'])
         
         if self.is_normalized['us']:
-            us_array=self.pickMethodAndRunNormalization(us_array,self.stats_for_normalization['us'],self.normalization_method['us'])
+            us_array=self.pickMethodAndRunNormalization(us_array,self.stats_for_normalization[key]['us'],self.normalization_method['us'])
 
         return pose_array,force_array,imu_array,us_array
 
@@ -364,7 +400,7 @@ class ALIGNDataset(Dataset):
 
         ###########Runs Normalization on Data if we are normalizing#########
         #Must normalize before padding because we don't want to change the zero-padding values
-        pose_array,force_array,imu_array,us_array=self.normalizeData(pose_array,force_array,imu_array,us_array)
+        pose_array,force_array,imu_array,us_array=self.normalizeData(pose_array,force_array,imu_array,us_array,plane_name)
 
         ###########Padding Sequence if we have global sequence length########
         length=end_idx_csv+1-start_idx_csv
