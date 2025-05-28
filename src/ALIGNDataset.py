@@ -205,20 +205,20 @@ class ALIGNDataset(Dataset):
                         stats_accumulator[key]['accel']=self.updateStatsDictSignal(acc_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:],stats)
 
                         #Read in ultrasound frames and update ultrasound stat tracking vars
-                        if (not (self.normalization_method['us']=='basic')) and self.is_normalized['us']:
-                            start_us_num=int(us_frame_numbers[start_idx_csv])
-                            end_us_num=int(us_frame_numbers[end_idx_csv])
 
-                            #Load US frames from .jpg and record stat values
-                            for k in range(start_us_num,end_us_num+1):
-                                frame=cv2.imread(participant_directory+'usframes\\'+str(k)+'.jpg',cv2.IMREAD_GRAYSCALE)
-                                if frame is None:
-                                    continue                                    
-                                
-                                frame=cv2.resize(frame,self.us_framesize)
+                        start_us_num=int(us_frame_numbers[start_idx_csv])
+                        end_us_num=int(us_frame_numbers[end_idx_csv])
 
-                                stats = stats_accumulator[key]['us']
-                                stats_accumulator[key]['us']=self.updateStatsDictUS(frame,stats)
+                        #Load US frames from .jpg and record stat values
+                        for k in range(start_us_num,end_us_num+1):
+                            frame=cv2.imread(participant_directory+'usframes\\'+str(k)+'.jpg',cv2.IMREAD_GRAYSCALE)
+                            if frame is None:
+                                continue                                    
+                            
+                            frame=cv2.resize(frame,self.us_framesize)
+
+                            stats = stats_accumulator[key]['us']
+                            stats_accumulator[key]['us']=self.updateStatsDictUS(frame,stats)
                                 
                                                              
                         
@@ -268,16 +268,16 @@ class ALIGNDataset(Dataset):
             for key in target_sps:
                 self.stats_for_normalization[key]={} #Initialize the dictionary at the key (sp)
                 for signal in ['translation','force','gyro','accel','us']:
-                    if (signal != 'us') or (signal == 'us' and self.normalization_method['us']!='basic'): #Only run stats on ultrasound if we are using a method different than basic (divide by 255)
-                        stat_vars=stats_accumulator[key][signal]
-                        mean_val=stat_vars['sum']/stat_vars['count']                    
-                        std_val=np.sqrt(np.maximum(stat_vars['sum_sq']/stat_vars['count']-(mean_val**2),0.0))
-                        self.stats_for_normalization[key][signal]={
-                            'mean':mean_val,
-                            'std':std_val,
-                            'max':stat_vars['max'],
-                            'min':stat_vars['min']
-                        }
+                    stat_vars=stats_accumulator[key][signal]
+                    mean_val=stat_vars['sum']/stat_vars['count']                    
+                    std_val=np.sqrt(np.maximum(stat_vars['sum_sq']/stat_vars['count']-(mean_val**2),0.0))
+                    self.stats_for_normalization[key][signal]={
+                        'mean':mean_val,
+                        'std':std_val,
+                        'max':stat_vars['max'],
+                        'min':stat_vars['min']
+                    }
+            
 
 
     def makeStatsDict(self,statsdim=3):
@@ -317,7 +317,6 @@ class ALIGNDataset(Dataset):
         
         if self.is_normalized['translation']:
             pose_array[:,4:]=self.pickMethodAndRunNormalization(pose_array[:,4:],self.stats_for_normalization[key]['translation'],self.normalization_method['translation'])
-
         if self.is_normalized['force']:
            force_array=self.pickMethodAndRunNormalization(force_array,self.stats_for_normalization[key]['force'],self.normalization_method['force'])
 
@@ -343,13 +342,14 @@ class ALIGNDataset(Dataset):
             values=(values-stats_data['min'])/(stats_data['max']-stats_data['min'])
         elif method=='stand+clip':
             values=(values-stats_data['mean'])/stats_data['std']
-            values=np.minimum(values,3*stats_data['std']) #Clamps upper values to 3*std
-            values=np.maximum(values,-3*stats_data['std']) #Clamps lower vallues to -3*std
+            values = np.clip(values, -3.0, 3.0) #Clamps upper values to +-3*std
 
         elif method=='clip+lin':
-            values=np.minimum(values,0.995*stats_data['max'])
-            values=np.maximum(values,0.995*stats_data['min'])
-            values=(values-stats_data['min'])/(0.995*stats_data['max']-0.995*stats_data['min'])
+            min_clip = 0.995 * stats_data['min']
+            max_clip = 0.995 * stats_data['max']
+            values=np.clip(values,min_clip,max_clip)
+            values=(values-min_clip)/(max_clip-min_clip)
+
         elif method=='basic':
             values=values/255.0
         else:
@@ -370,14 +370,14 @@ class ALIGNDataset(Dataset):
         full_participant_data=self.data_by_scan[scan_path]
 
         ####Extract Stored Values
-        pose_array = full_participant_data['pose_array'][start_idx_csv:end_idx_csv+1]
-        force_array = full_participant_data['force_array'][start_idx_csv:end_idx_csv+1]
-        imu_array = full_participant_data['imu_array'][start_idx_csv:end_idx_csv+1]
-        time_array=full_participant_data['time_array'][start_idx_csv:end_idx_csv+1]
+        pose_array = full_participant_data['pose_array'][start_idx_csv:end_idx_csv+1].copy()
+        force_array = full_participant_data['force_array'][start_idx_csv:end_idx_csv+1].copy()
+        imu_array = full_participant_data['imu_array'][start_idx_csv:end_idx_csv+1].copy()
+        time_array=full_participant_data['time_array'][start_idx_csv:end_idx_csv+1].copy()
 
-        pose_mask = full_participant_data['pose_mask'][start_idx_csv:end_idx_csv+1]
-        force_mask = full_participant_data['force_mask'][start_idx_csv:end_idx_csv+1]
-        imu_mask = full_participant_data['imu_mask'][start_idx_csv:end_idx_csv+1]
+        pose_mask = full_participant_data['pose_mask'][start_idx_csv:end_idx_csv+1].copy()
+        force_mask = full_participant_data['force_mask'][start_idx_csv:end_idx_csv+1].copy()
+        imu_mask = full_participant_data['imu_mask'][start_idx_csv:end_idx_csv+1].copy()
 
 
         ##########Get US Frames######
