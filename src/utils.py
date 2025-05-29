@@ -168,6 +168,36 @@ def interpolateNaNRows(time_array,value_array,nan_mask,start_idx,end_idx,method=
 
     return value_array
 
+def resampleUniformSpacing(time_array,value_array,value_mask,start_idx,end_idx,uniform_timstep=0.033,method='linear',is_quaternion=False):
+    #Function that re-samples value_array at its non-nan values and makes this have uniform timesteps
+    #!!!!!!!!!!value_mask=array is true where values are true
+
+    #Extracts only parts that we are currently indexing
+    value_array_forinterp=value_array[start_idx:end_idx+1,:] #Only the columns for current sequence
+    time_array_forinterp=time_array[start_idx:end_idx+1]
+    value_mask_forinterp=value_mask[start_idx:end_idx+1]
+
+    if np.sum(value_mask_forinterp)<2:
+        #Can't re-sample to uniform grid
+        return value_array    
+    
+    start_time=time_array_forinterp[0]
+    end_time=time_array_forinterp[1]
+    uniform_time_array=np.arange(start_time,end_time,uniform_timstep)
+
+    #Runs the interpolation on values that are not NaN and then uses this to re-sample 
+    f_interp=interpolate.interp1d(time_array_forinterp[value_mask_forinterp],value_array_forinterp[value_mask_forinterp,:],
+                                    kind=method,axis=0,bounds_error=False,fill_value=np.nan)
+    data_interp=f_interp(uniform_time_array) #New values sampled at regular spacing, replaces 'nan' for unform_time_array not within time_array_forinterp
+
+    if is_quaternion:
+        data_interp = data_interp / np.linalg.norm(data_interp, axis=1, keepdims=True)
+
+    return data_interp
+
+
+
+
 #Function to return quat from rotation matrix. Returns 4 NaN's in quat if the rotation matrix is NaN's
 
 def safeRotationToQuat(matrix,scalar_first=True):

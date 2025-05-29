@@ -25,6 +25,10 @@ class ALIGNDataset(Dataset):
                  is_normalize={'translation':False,'force':False,'gyro':False,'accel':False,'us':False},
                  normalize_method={'translation':'stand','force':'stand','gyro':'stand','accel':'stand','us':'basic'},
                  normalize_perSP=True,
+                 sampling_freq=12,
+                 is_filter=True,
+                 is_resample=True,
+                 is_makeuniform=True,
                  verbose=False,show_interp=False):
         '''
         data_root (string): main directory where scans are
@@ -42,6 +46,10 @@ class ALIGNDataset(Dataset):
         'clip+lin'= clip values higher/less than 0.995*min and 0.995*max.
         For ultrasound, 'basic'=divide by 255.
         normalize_perSP (bool): We normalize data based on stats from the particular standard plane, not across all standard planes.
+        sampling_freq (int): How many samples/second (Hz) we re-sample the signal at. !!!!!!!Note: We also implement a low-pass filter with cut-off of (1/2)*sampling_freq to satisfy nyquist theorem.
+        is_filter (bool): Enables signal (pose,force,IMU) filtering by sampling_freq/2
+        is_resample (bool): Enables re-sampling of signal, if this is True is_filter is set to true
+        is_makeuniform (bool): If set to true, makes signal of uniform spacing in time domain.
         verbose (bool): Whether we print errors
         show_interp (bool): Whether we are doing data visualization and want to use the mask to indicate interpolation values. Leave false for training.
         '''
@@ -60,8 +68,16 @@ class ALIGNDataset(Dataset):
         self.end_seq_reject_perc=end_seq_reject_perc
         self.normalization_method=normalize_method
         self.normalize_perSP=normalize_perSP
+        self.sampling_freq=sampling_freq
         self.verbose=verbose
         self.show_interp=show_interp
+        self.is_makeuniform=is_makeuniform
+
+        if is_resample:
+            is_filter=True #We must filter signal if re-sampling
+        
+        self.is_resample=is_resample
+        self.is_filter=is_filter
 
 
         self.data_by_scan={} #csv data stored per scan
@@ -181,7 +197,11 @@ class ALIGNDataset(Dataset):
                     #Update sequence metadata object
                     self.sequence_metadata.append((participant_directory,start_idx_csv,end_idx_csv,plane_name))
 
-                    ######Update the datalist that we use to compute stats to do normalization later#######
+                    
+                    if self.is_makeuniform and not self.is_filter:
+
+
+                    ######Update the datalist that we use to compute stats to do normalization later (done before interpolating NaN's)#######
                     if self.do_compute_stats:
                         key = plane_name if self.normalize_perSP else 'global'
 
@@ -337,18 +357,18 @@ class ALIGNDataset(Dataset):
         'clip+lin'= clip values higher/less than 0.995*min and 0.995*max.
         '''
         if method=='stand':
-            values=(values-stats_data['mean'])/stats_data['std']
+            values=(values-stats_data['mean'])/(stats_data['std']+1e-10) #Add a small offset to prevent divide by zero
         elif method=='lin':
-            values=(values-stats_data['min'])/(stats_data['max']-stats_data['min'])
+            values=(values-stats_data['min'])/(stats_data['max']-stats_data['min']+1e-10)
         elif method=='stand+clip':
-            values=(values-stats_data['mean'])/stats_data['std']
+            values=(values-stats_data['mean'])/(stats_data['std']+1e-10)
             values = np.clip(values, -3.0, 3.0) #Clamps upper values to +-3*std
 
         elif method=='clip+lin':
             min_clip = 0.995 * stats_data['min']
             max_clip = 0.995 * stats_data['max']
             values=np.clip(values,min_clip,max_clip)
-            values=(values-min_clip)/(max_clip-min_clip)
+            values=(values-min_clip)/(max_clip-min_clip+1e-10)
 
         elif method=='basic':
             values=values/255.0
