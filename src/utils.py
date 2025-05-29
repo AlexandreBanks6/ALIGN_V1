@@ -121,79 +121,119 @@ def convertHomogeneousToCSVROW(transform):
     return string_list
 
 
-def interpolateNaNRows(time_array,value_array,nan_mask,start_idx,end_idx,method='linear',is_quaternion=False):
+def interpolateNaNRows(time_array,value_array,nan_mask,method='linear',is_quaternion=False):
     ###########Note, nan_mask is true at the values that we want to interpolate
 
     if np.sum(nan_mask)==0: #No values to interpolate
         return value_array
+    
+    value_array_forinterp=value_array.copy()
 
-    value_array_forinterp=value_array[start_idx:end_idx+1,:] #Only the columns for current sequence
-    time_array_forinterp=time_array[start_idx:end_idx+1]
     if is_quaternion==False or (np.sum(~nan_mask)<2):
-        f_interp=interpolate.interp1d(time_array_forinterp[~nan_mask],value_array_forinterp[~nan_mask,:],kind=method,axis=0,bounds_error=False,fill_value='extrapolate') #Build interpolater with values that are not nan
-        data_interp=f_interp(time_array_forinterp[nan_mask])
+        f_interp=interpolate.interp1d(time_array[~nan_mask],value_array_forinterp[~nan_mask,:],kind=method,axis=0,bounds_error=False,fill_value='extrapolate') #Build interpolater with values that are not nan
+        data_interp=f_interp(time_array[nan_mask])
     else: #We are doing the interpolation on a quaternion, so we want to use slerp
         key_rots=R.from_quat(value_array_forinterp[~nan_mask,:],scalar_first=True)  #Must be scalar first
-        f_slerp=Slerp(time_array_forinterp[~nan_mask],key_rots) #Slerp doesn't handle extrapolation
+        f_slerp=Slerp(time_array[~nan_mask],key_rots) #Slerp doesn't handle extrapolation
 
         #Handle Extrapolation If querry times are outside of the times used for Slerp
-        t0 = time_array_forinterp[~nan_mask][0]
-        t1 = time_array_forinterp[~nan_mask][-1]
+        t0 = time_array[~nan_mask][0]
+        t1 = time_array[~nan_mask][-1]
 
-        is_before = time_array_forinterp[nan_mask] < t0
-        is_after = time_array_forinterp[nan_mask] > t1
+        is_before = time_array[nan_mask] < t0
+        is_after = time_array[nan_mask] > t1
         is_between=(~is_before) & (~is_after)
         data_interp = np.zeros((np.sum(nan_mask), 4), dtype='float32')
 
         if np.any(is_before) or np.any(is_after):
-            f_interp_linear=interpolate.interp1d(time_array_forinterp[~nan_mask],value_array_forinterp[~nan_mask,:],kind=method,axis=0,bounds_error=False,fill_value='extrapolate')
+            f_interp_linear=interpolate.interp1d(time_array[~nan_mask],value_array_forinterp[~nan_mask,:],kind=method,axis=0,bounds_error=False,fill_value='extrapolate')
             if np.any(is_before):
-                data_before = f_interp_linear(time_array_forinterp[nan_mask][is_before])
+                data_before = f_interp_linear(time_array[nan_mask][is_before])
                 data_before = data_before / np.linalg.norm(data_before, axis=1, keepdims=True)
                 data_interp[is_before] = data_before
             
             if np.any(is_after):
-                data_after = f_interp_linear(time_array_forinterp[nan_mask][is_after])
+                data_after = f_interp_linear(time_array[nan_mask][is_after])
                 data_after = data_after / np.linalg.norm(data_after, axis=1, keepdims=True)
                 data_interp[is_after] = data_after
             
         if np.any(is_between):
-            data_between=f_slerp(time_array_forinterp[nan_mask][is_between])
+            data_between=f_slerp(time_array[nan_mask][is_between])
             data_interp[is_between]=data_between.as_quat(scalar_first=True)
 
 
     
     value_array_forinterp[nan_mask,:]=data_interp
-    value_array[start_idx:end_idx+1,:]=value_array_forinterp #Update only values where NaN's used to be
 
-    return value_array
+    return value_array_forinterp
 
-def resampleUniformSpacing(time_array,value_array,value_mask,start_idx,end_idx,uniform_timstep=0.033,method='linear',is_quaternion=False):
+def resampleUniformSpacing(time_array,value_array,value_mask,uniform_timstep=0.033,method='linear',is_quaternion=False,uniform_timearray_input=None):
     #Function that re-samples value_array at its non-nan values and makes this have uniform timesteps
     #!!!!!!!!!!value_mask=array is true where values are true
 
     #Extracts only parts that we are currently indexing
-    value_array_forinterp=value_array[start_idx:end_idx+1,:] #Only the columns for current sequence
-    time_array_forinterp=time_array[start_idx:end_idx+1]
-    value_mask_forinterp=value_mask[start_idx:end_idx+1]
+    value_array_forinterp=value_array.copy() #Only the columns for current sequence
+    time_array_forinterp=time_array.copy()
+    value_mask_forinterp=value_mask.copy()
 
     if np.sum(value_mask_forinterp)<2:
         #Can't re-sample to uniform grid
         return value_array    
+    if uniform_timearray_input is None:
+        start_time=time_array_forinterp[0]
+        end_time=time_array_forinterp[-1]
+        uniform_time_array=np.arange(start_time,end_time,uniform_timstep)
+    else:
+        uniform_time_array=uniform_timearray_input
+
+    nan_index_uniform=np.clip(np.searchsorted(uniform_time_array,time_array_forinterp[~value_mask_forinterp]),0,len(uniform_time_array)-1) #Finds where the NaN's should be in the new uniform time array
+    nan_uniform_mask=np.zeros(len(uniform_time_array),dtype=bool)
+    nan_uniform_mask[nan_index_uniform]=True
+
+
+    if not is_quaternion:
+        #Runs the interpolation on values and original time array that are not NaN and then uses this to re-sample 
+        f_interp=interpolate.interp1d(time_array_forinterp[value_mask_forinterp],value_array_forinterp[value_mask_forinterp,:],
+                                        kind=method,axis=0,bounds_error=False,fill_value=np.nan)
+        data_interp=f_interp(uniform_time_array[~nan_uniform_mask]) #New values sampled at regular spacing, we only do it for the time samples not mapped to NaN's
+    else: #Re-sampling quaternions
+        key_rots=R.from_quat(value_array_forinterp[value_mask_forinterp,:],scalar_first=True)  #Must be scalar first
+        f_slerp=Slerp(time_array_forinterp[value_mask_forinterp],key_rots) #Slerp doesn't handle extrapolation
+
+        #Handle Extrapolation If querry times are outside of the times used for Slerp
+        t0 = time_array_forinterp[value_mask_forinterp][0]
+        t1 = time_array_forinterp[value_mask_forinterp][-1]
+
+        is_before = uniform_time_array[~nan_uniform_mask] < t0
+        is_after = uniform_time_array[~nan_uniform_mask] > t1
+        is_between=(~is_before) & (~is_after)
+        data_interp = np.zeros((len(uniform_time_array[~nan_uniform_mask]), 4), dtype='float32')
+
+        if np.any(is_before) or np.any(is_after):
+            f_interp_linear=interpolate.interp1d(time_array_forinterp[value_mask_forinterp],value_array_forinterp[value_mask_forinterp,:],
+                                        kind=method,axis=0,bounds_error=False,fill_value=np.nan)
+            if np.any(is_before):
+                data_before = f_interp_linear(uniform_time_array[~nan_uniform_mask][is_before])
+                data_before = data_before / np.linalg.norm(data_before, axis=1, keepdims=True)
+                data_interp[is_before] = data_before
+            
+            if np.any(is_after):
+                data_after = f_interp_linear(uniform_time_array[~nan_uniform_mask][is_after])
+                data_after = data_after / np.linalg.norm(data_after, axis=1, keepdims=True)
+                data_interp[is_after] = data_after
+            
+        if np.any(is_between):
+            data_between=f_slerp(uniform_time_array[~nan_uniform_mask][is_between])
+            data_interp[is_between]=data_between.as_quat(scalar_first=True)
+
     
-    start_time=time_array_forinterp[0]
-    end_time=time_array_forinterp[1]
-    uniform_time_array=np.arange(start_time,end_time,uniform_timstep)
+    #Now we create a new uniform value array with NaN's at nan_index_uniform positions, and data_interp elsewhere
+    
+    new_value_array=np.full((len(uniform_time_array),value_array.shape[1]),np.nan,dtype='float32') #Inits the new value array
+    new_value_array[~nan_uniform_mask]=data_interp
 
-    #Runs the interpolation on values that are not NaN and then uses this to re-sample 
-    f_interp=interpolate.interp1d(time_array_forinterp[value_mask_forinterp],value_array_forinterp[value_mask_forinterp,:],
-                                    kind=method,axis=0,bounds_error=False,fill_value=np.nan)
-    data_interp=f_interp(uniform_time_array) #New values sampled at regular spacing, replaces 'nan' for unform_time_array not within time_array_forinterp
 
-    if is_quaternion:
-        data_interp = data_interp / np.linalg.norm(data_interp, axis=1, keepdims=True)
-
-    return data_interp
+    return new_value_array,uniform_time_array
 
 
 

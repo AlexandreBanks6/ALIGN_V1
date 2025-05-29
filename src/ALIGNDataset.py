@@ -71,11 +71,12 @@ class ALIGNDataset(Dataset):
         self.sampling_freq=sampling_freq
         self.verbose=verbose
         self.show_interp=show_interp
-        self.is_makeuniform=is_makeuniform
+        
 
         if is_resample:
             is_filter=True #We must filter signal if re-sampling
-        
+
+        self.is_makeuniform=is_makeuniform        
         self.is_resample=is_resample
         self.is_filter=is_filter
 
@@ -169,15 +170,28 @@ class ALIGNDataset(Dataset):
 
                     if self.fixed_seq_length is not None: #If using fixed sequence length, update start idx
                         start_idx_csv=(end_idx_csv-self.fixed_seq_length) if (start_idx_csv<(end_idx_csv-self.fixed_seq_length)) else start_idx_csv
+                    
+                    seq_len = end_idx_csv + 1 - start_idx_csv
+
+                    #Update signal arrays and masks to be per-SP (frame_range)
+                    pose_array_perplane=pose_array[start_idx_csv:end_idx_csv+1,:]
+                    force_array_perplane=force_array[start_idx_csv:end_idx_csv+1,:]
+                    imu_array_perplane=imu_array[start_idx_csv:end_idx_csv+1,:]
+
+                    pose_mask_perplane=pose_mask[start_idx_csv:end_idx_csv+1]
+                    force_mask_perplane=force_mask[start_idx_csv:end_idx_csv+1]
+                    imu_mask_perplane=imu_mask[start_idx_csv:end_idx_csv+1]
+
+                    us_frame_numbers_perplane=us_frame_numbers[start_idx_csv:end_idx_csv+1]
+                    time_array_perplane=time_array[start_idx_csv:end_idx_csv+1]
 
                     #######Rejecting sequence if we have more nan's than rejectseq_perc of the length of the sequence##########
-                    seq_len = end_idx_csv + 1 - start_idx_csv
                     if self.is_reject:
                         if seq_len>0:
                             #Checks each mask to see if percentage of nan's is graeter than rejectseq_perc
-                            perc_nans_pose=np.sum(~pose_mask[start_idx_csv:end_idx_csv+1])/seq_len
-                            perc_nans_force=np.sum(~force_mask[start_idx_csv:end_idx_csv+1])/seq_len
-                            perc_nans_imu=np.sum(~imu_mask[start_idx_csv:end_idx_csv+1])/seq_len
+                            perc_nans_pose=np.sum(~pose_mask_perplane)/seq_len
+                            perc_nans_force=np.sum(~force_mask_perplane)/seq_len
+                            perc_nans_imu=np.sum(~imu_mask_perplane)/seq_len
 
                             #Rejects if nan's at the end (last 5%) of the sequence (just before SP aquisition)
                             
@@ -195,10 +209,37 @@ class ALIGNDataset(Dataset):
 
                     
                     #Update sequence metadata object
-                    self.sequence_metadata.append((participant_directory,start_idx_csv,end_idx_csv,plane_name))
+                    self.sequence_metadata.append((participant_directory,plane_name))
 
                     
                     if self.is_makeuniform and not self.is_filter:
+                        
+                        #We re-sample the signal to a uniform spacing defined my uniform_timestep (ms)
+                        quat_array,uniform_time_array=utils.resampleUniformSpacing(time_array_perplane,pose_array_perplane[:,0:4],pose_mask_perplane,
+                                                                         uniform_timstep=0.033,method='linear',is_quaternion=True)
+                        trans_array,_=utils.resampleUniformSpacing(time_array_perplane,pose_array_perplane[:,4:],pose_mask_perplane,
+                                                                         method=self.interp_method,uniform_timearray_input=uniform_time_array)
+                        pose_array_perplane=np.concatenate((quat_array,trans_array),axis=1)
+                        
+                        force_array_perplane,_=utils.resampleUniformSpacing(time_array_perplane,force_array_perplane,force_mask_perplane,
+                                                                         method=self.interp_method,uniform_timearray_input=uniform_time_array)
+                        
+                        imu_array_perplane,_=utils.resampleUniformSpacing(time_array_perplane,imu_array_perplane,imu_mask_perplane,
+                                                                         method=self.interp_method,uniform_timearray_input=uniform_time_array)
+                        
+                        #ultrasound frame numbers to only have the frame number where the uniform time array is closest to the original time array
+                        closest_time_indices=np.array([
+                            np.argmin(np.abs(time_array_perplane-t)) for t in uniform_time_array
+                        ])  #Finds indices in time_array_perplane where values are closest to uniform_time_array
+                        us_frame_numbers_perplane=us_frame_numbers_perplane[closest_time_indices]
+                        
+                        #Updates the time array
+                        time_array_perplane=uniform_time_array
+
+                        #Updates the masks:
+                        pose_mask_perplane = (~np.isnan(pose_array_perplane).any(axis=1)).astype(bool)
+                        force_mask_perplane = (~np.isnan(force_array_perplane).any(axis=1)).astype(bool)
+                        imu_mask_perplane = (~np.isnan(imu_array_perplane).any(axis=1)).astype(bool)
 
 
                     ######Update the datalist that we use to compute stats to do normalization later (done before interpolating NaN's)#######
@@ -206,31 +247,28 @@ class ALIGNDataset(Dataset):
                         key = plane_name if self.normalize_perSP else 'global'
 
                         #Extract data
-                        translation_fornorm=pose_array[start_idx_csv:end_idx_csv+1,4:]
-                        force_fornorm=force_array[start_idx_csv:end_idx_csv+1,:]
-                        gyro_fornorm=imu_array[start_idx_csv:end_idx_csv+1,:3]
-                        acc_fornorm=imu_array[start_idx_csv:end_idx_csv+1,3:]
+                        translation_fornorm=pose_array_perplane[:,4:]
+                        force_fornorm=force_array_perplane[:,:]
+                        gyro_fornorm=imu_array_perplane[:,:3]
+                        acc_fornorm=imu_array_perplane[:,3:]
 
                         #Run per-sequence stat tracking vars
                         stats=stats_accumulator[key]['translation']
-                        stats_accumulator[key]['translation']=self.updateStatsDictSignal(translation_fornorm[pose_mask[start_idx_csv:end_idx_csv+1],:],stats)
+                        stats_accumulator[key]['translation']=self.updateStatsDictSignal(translation_fornorm[pose_mask_perplane,:],stats)
 
                         stats=stats_accumulator[key]['force']
-                        stats_accumulator[key]['force']=self.updateStatsDictSignal(force_fornorm[force_mask[start_idx_csv:end_idx_csv+1],:],stats)
+                        stats_accumulator[key]['force']=self.updateStatsDictSignal(force_fornorm[force_mask_perplane,:],stats)
 
                         stats=stats_accumulator[key]['gyro']
-                        stats_accumulator[key]['gyro']=self.updateStatsDictSignal(gyro_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:],stats)
+                        stats_accumulator[key]['gyro']=self.updateStatsDictSignal(gyro_fornorm[imu_mask_perplane,:],stats)
 
                         stats=stats_accumulator[key]['accel']
-                        stats_accumulator[key]['accel']=self.updateStatsDictSignal(acc_fornorm[imu_mask[start_idx_csv:end_idx_csv+1],:],stats)
+                        stats_accumulator[key]['accel']=self.updateStatsDictSignal(acc_fornorm[imu_mask_perplane,:],stats)
 
                         #Read in ultrasound frames and update ultrasound stat tracking vars
 
-                        start_us_num=int(us_frame_numbers[start_idx_csv])
-                        end_us_num=int(us_frame_numbers[end_idx_csv])
-
                         #Load US frames from .jpg and record stat values
-                        for k in range(start_us_num,end_us_num+1):
+                        for k in us_frame_numbers_perplane:
                             frame=cv2.imread(participant_directory+'usframes\\'+str(k)+'.jpg',cv2.IMREAD_GRAYSCALE)
                             if frame is None:
                                 continue                                    
@@ -240,44 +278,43 @@ class ALIGNDataset(Dataset):
                             stats = stats_accumulator[key]['us']
                             stats_accumulator[key]['us']=self.updateStatsDictUS(frame,stats)
                                 
-                                                             
-                        
 
                     #########Interpolating NaN's#########
                     if self.is_interpnans:
 
                         ###Interpolating
                         #Uses slerp interpolation on the quaternions
-                        pose_mask_forinterp=~pose_mask[start_idx_csv:end_idx_csv+1]
-                        pose_array[:,0:4]=utils.interpolateNaNRows(time_array,pose_array[:,0:4],pose_mask_forinterp,start_idx_csv,end_idx_csv,method=self.interp_method,is_quaternion=True) #Interpolates values where nan's are
+                        pose_mask_forinterp=~pose_mask_perplane
+                        pose_array_perplane[:,0:4]=utils.interpolateNaNRows(time_array_perplane,pose_array_perplane[:,0:4],pose_mask_forinterp,method=self.interp_method,is_quaternion=True) #Interpolates values where nan's are
                         #Uses regular interpolation on translation
-                        pose_array[:,4:]=utils.interpolateNaNRows(time_array,pose_array[:,4:],pose_mask_forinterp,start_idx_csv,end_idx_csv,method=self.interp_method) #Interpolates values where nan's are
+                        pose_array_perplane[:,4:]=utils.interpolateNaNRows(time_array_perplane,pose_array_perplane[:,4:],pose_mask_forinterp,method=self.interp_method) #Interpolates values where nan's are
                         
-                        force_mask_forinterp=~force_mask[start_idx_csv:end_idx_csv+1]
-                        force_array=utils.interpolateNaNRows(time_array,force_array,force_mask_forinterp,start_idx_csv,end_idx_csv,method=self.interp_method) #Interpolates values where nan's are
+                        force_mask_forinterp=~force_mask_perplane
+                        force_array_perplane=utils.interpolateNaNRows(time_array_perplane,force_array_perplane,force_mask_forinterp,method=self.interp_method) #Interpolates values where nan's are
 
-                        imu_mask_forinterp=~imu_mask[start_idx_csv:end_idx_csv+1]
-                        imu_array=utils.interpolateNaNRows(time_array,imu_array,imu_mask_forinterp,start_idx_csv,end_idx_csv,method=self.interp_method) #Interpolates values where nan's are                        
+                        imu_mask_forinterp=~imu_mask_perplane
+                        imu_array_perplane=utils.interpolateNaNRows(time_array_perplane,imu_array_perplane,imu_mask_forinterp,method=self.interp_method) #Interpolates values where nan's are                        
 
                         ###Update masks to be true for all NaN's
                         #Comment this out if we want to display in a notebook to show interpolated values (see test_ALIGNDataset.ipynb)
                         if not self.show_interp:
-                            pose_mask[start_idx_csv:end_idx_csv+1]=np.ones(pose_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
-                            force_mask[start_idx_csv:end_idx_csv+1]=np.ones(force_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
-                            imu_mask[start_idx_csv:end_idx_csv+1]=np.ones(imu_mask[start_idx_csv:end_idx_csv+1].shape,dtype=bool)
+                            pose_mask_perplane=np.ones(pose_mask_perplane.shape,dtype=bool)
+                            force_mask_perplane=np.ones(force_mask_perplane.shape,dtype=bool)
+                            imu_mask_perplane=np.ones(imu_mask_perplane.shape,dtype=bool)
                     
             
-            
-            self.data_by_scan[participant_directory]={
-                'pose_array': pose_array,
-                'force_array': force_array,
-                'imu_array': imu_array,
-                'us_framenumbers': us_frame_numbers,
-                'time_array': time_array,
-                'pose_mask': pose_mask,
-                'force_mask': force_mask,
-                'imu_mask': imu_mask
-            }
+
+                    #We update the data_by_scan to be indexed via the participant_directory and the plane name
+                    self.data_by_scan[participant_directory+'_'+plane_name]={
+                        'pose_array': pose_array_perplane,
+                        'force_array': force_array_perplane,
+                        'imu_array': imu_array_perplane,
+                        'us_framenumbers': us_frame_numbers_perplane,
+                        'time_array': time_array_perplane,
+                        'pose_mask': pose_mask_perplane,
+                        'force_mask': force_mask_perplane,
+                        'imu_mask': imu_mask_perplane
+                    }
 
             
         #########Compute stats for normalization
@@ -386,28 +423,26 @@ class ALIGNDataset(Dataset):
 
     def __getitem__(self, index):
 
-        scan_path,start_idx_csv,end_idx_csv,plane_name=self.sequence_metadata[index]
-        full_participant_data=self.data_by_scan[scan_path]
+        scan_path,plane_name=self.sequence_metadata[index]
+        full_participant_data=self.data_by_scan[scan_path+'_'+plane_name]
 
         ####Extract Stored Values
-        pose_array = full_participant_data['pose_array'][start_idx_csv:end_idx_csv+1].copy()
-        force_array = full_participant_data['force_array'][start_idx_csv:end_idx_csv+1].copy()
-        imu_array = full_participant_data['imu_array'][start_idx_csv:end_idx_csv+1].copy()
-        time_array=full_participant_data['time_array'][start_idx_csv:end_idx_csv+1].copy()
+        pose_array = full_participant_data['pose_array'].copy()
+        force_array = full_participant_data['force_array'].copy()
+        imu_array = full_participant_data['imu_array'].copy()
+        time_array=full_participant_data['time_array'].copy()
 
-        pose_mask = full_participant_data['pose_mask'][start_idx_csv:end_idx_csv+1].copy()
-        force_mask = full_participant_data['force_mask'][start_idx_csv:end_idx_csv+1].copy()
-        imu_mask = full_participant_data['imu_mask'][start_idx_csv:end_idx_csv+1].copy()
+        pose_mask = full_participant_data['pose_mask'].copy()
+        force_mask = full_participant_data['force_mask'].copy()
+        imu_mask = full_participant_data['imu_mask'].copy()
 
 
         ##########Get US Frames######
         us_frame_numbers=full_participant_data['us_framenumbers']
-        start_us_num=int(us_frame_numbers[start_idx_csv])
-        end_us_num=int(us_frame_numbers[end_idx_csv])
 
         #Load US frames from .jpg
         us_frames=[]
-        for i in range(start_us_num,end_us_num+1):
+        for i in us_frame_numbers:
             frame=cv2.imread(scan_path+'usframes\\'+str(i)+'.jpg',cv2.IMREAD_GRAYSCALE)
             if frame is None:
                 if self.verbose:
@@ -423,7 +458,7 @@ class ALIGNDataset(Dataset):
         pose_array,force_array,imu_array,us_array=self.normalizeData(pose_array,force_array,imu_array,us_array,plane_name)
 
         ###########Padding Sequence if we have global sequence length########
-        length=end_idx_csv+1-start_idx_csv
+        length=len(time_array)
         
         if self.fixed_seq_length is not None:
             if length<self.fixed_seq_length: #Must pad, sequence shorter than fixed sequence length
