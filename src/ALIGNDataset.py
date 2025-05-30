@@ -36,7 +36,9 @@ class ALIGNDataset(Dataset):
         '''
         data_root (string): main directory where scans are
         participants_num (list): List of the participant IDs that we are using (used to define train/test)
-        fixed_seq_length (None or int): if set, enforces a fixed sequence length
+        fixed_seq_length (None or float): if set, enforces a fixed sequence length. Fixed sequence length is in time (t_l). This is converted to samples by t_l*sample_rate.
+        sample_rate=resampling_freq if is_resample=True, sample_rate=makeuniform_freq if is_makeuniform=True and sample_rate ~=30 if the other's aren't set
+
         standard_planes (list): which standard planes we are using. HC and BPD typically annotated at same time. So only really need to include HC
         us_framesize (tuple): we resize ultrasound frames to these dimensions
         is_interpnans (bool): Whether we interpolate nan entries (we interpolate to give intermediate values) (true), or we replace nan's with zeros and mask
@@ -64,6 +66,15 @@ class ALIGNDataset(Dataset):
         Interpolation of NaN values has to go before filtering, if it is after the entire pipeline, signal looks strange
 
         '''
+        if fixed_seq_length is not None:
+            if is_resample:
+                fixed_seq_length=fixed_seq_length*resampling_freq #If we are re-sampling at end, then fixed sequence length in samples converted using resampling_freq
+            elif is_makeuniform:
+                fixed_seq_length=fixed_seq_length*makeuniform_freq
+            else:
+                fixed_seq_length=fixed_seq_length*30
+            
+            fixed_seq_length=int(fixed_seq_length)
 
         #Update class vars
         self.data_root=data_root
@@ -140,8 +151,12 @@ class ALIGNDataset(Dataset):
         for i in self.participants_num: #Loops for all the participants indicated in participants_num
             ###########File names#########
             #participant directory
-            participant_directory=self.data_root+'Phantom_'+str(i)+'\\'            
+            participant_directory=self.data_root+'Phantom_'+str(i)+'\\'   
+                    
             if not os.path.isdir(participant_directory): continue #Continues if the participant directory does not exists
+
+            if self.verbose:
+                print(participant_directory) 
 
             csv_file=glob(participant_directory+'preprocessed.csv')[0] #preprocessed data .csv
             if not csv_file: continue
@@ -169,7 +184,7 @@ class ALIGNDataset(Dataset):
             imu_array=imu_array.astype(dtype='float32')
 
             #us frame numbers
-            us_frame_numbers=csv_data['US Frame #'].to_numpy()
+            us_frame_numbers=csv_data['US Frame #'].to_numpy(dtype=np.int16)
 
             #Get time stamps
             time_array=csv_data.iloc[:,1].to_numpy()     
@@ -188,17 +203,12 @@ class ALIGNDataset(Dataset):
                     #Gets start/end indexes (in US index space) in csv space
                     start_idx_csv=np.where(us_frame_numbers==start_idx)[0][0]
                     end_idx_csv=np.where(us_frame_numbers==(end_idx-1))[0][0]
-                    print('start_idx_csv: '+str(start_idx_csv))
-                    print('end_idx_csv: '+str(end_idx_csv))
 
-                    if self.fixed_seq_length is not None: #If using fixed sequence length, update start idx
-                        start_idx_csv=(end_idx_csv-self.fixed_seq_length) if (start_idx_csv<(end_idx_csv-self.fixed_seq_length)) else start_idx_csv
+                    #if self.fixed_seq_length is not None: #If using fixed sequence length, update start idx
+                     #   start_idx_csv=(end_idx_csv-self.fixed_seq_length) if (start_idx_csv<(end_idx_csv-self.fixed_seq_length)) else start_idx_csv
                     
-                    print('start_idx_csv: '+str(start_idx_csv))
-                    print('end_idx_csv: '+str(end_idx_csv))
 
                     seq_len = end_idx_csv + 1 - start_idx_csv
-                    print('seq_len: '+str(seq_len))
 
                     #Update signal arrays and masks to be per-SP (frame_range)
                     pose_array_perplane=pose_array[start_idx_csv:end_idx_csv+1,:]
@@ -240,12 +250,13 @@ class ALIGNDataset(Dataset):
 
                     ################Makes the signal uniform in the time domain with frequence makeuniform_freq#####################
                     if self.is_makeuniform:
-                        uniform_sample_time=round(1.0/self.makeuniform_freq,4)                        
+                        uniform_sample_time=round(1.0/self.makeuniform_freq,4)        
                         #We re-sample the signal to a uniform spacing defined my uniform_timestep (ms)
                         quat_array,uniform_time_array=utils.resampleUniformSpacing(time_array_perplane,pose_array_perplane[:,0:4],pose_mask_perplane,
                                                                          uniform_timstep=uniform_sample_time,method='linear',is_quaternion=True) #The uniform time step used is user defined
                         trans_array,_=utils.resampleUniformSpacing(time_array_perplane,pose_array_perplane[:,4:],pose_mask_perplane,
                                                                          uniform_timstep=uniform_sample_time,method=self.interp_method,uniform_timearray_input=uniform_time_array)
+                    
                         pose_array_perplane=np.concatenate((quat_array,trans_array),axis=1)
                         
                         force_array_perplane,_=utils.resampleUniformSpacing(time_array_perplane,force_array_perplane,force_mask_perplane,
@@ -545,14 +556,13 @@ class ALIGNDataset(Dataset):
 
         ##########Get US Frames######
         us_frame_numbers=full_participant_data['us_framenumbers']
-
         #Load US frames from .jpg
         us_frames=[]
         for i in us_frame_numbers:
-            frame=cv2.imread(scan_path+'usframes\\'+str(i)+'.jpg',cv2.IMREAD_GRAYSCALE)
+            frame=cv2.imread(scan_path+'usframes\\'+str(int(i))+'.jpg',cv2.IMREAD_GRAYSCALE)
             if frame is None:
                 if self.verbose:
-                    print('Missing US Frame in: '+scan_path)
+                    print('Missing US Frame: '+scan_path+'usframes\\'+str(int(i))+'.jpg')
                 frame=np.zeros(self.us_framesize,dtype='float32')
             
             frame=cv2.resize(frame,self.us_framesize)

@@ -134,6 +134,7 @@ def interpolateNaNRows(time_array,value_array,nan_mask,method='linear',is_quater
         f_interp=interpolate.interp1d(time_array[~nan_mask],value_array_forinterp[~nan_mask,:],kind=method,axis=0,bounds_error=False,fill_value='extrapolate') #Build interpolater with values that are not nan
         data_interp=f_interp(time_array[nan_mask])
     else: #We are doing the interpolation on a quaternion, so we want to use slerp
+        value_array_forinterp[~nan_mask,:]=value_array_forinterp[~nan_mask,:]/ np.linalg.norm(value_array_forinterp[~nan_mask,:], axis=1, keepdims=True)
         key_rots=R.from_quat(value_array_forinterp[~nan_mask,:],scalar_first=True)  #Must be scalar first
         f_slerp=Slerp(time_array[~nan_mask],key_rots) #Slerp doesn't handle extrapolation
 
@@ -179,7 +180,7 @@ def resampleUniformSpacing(time_array,value_array,value_mask,uniform_timstep=0.0
 
     if np.sum(value_mask_forinterp)<2:
         #Can't re-sample to uniform grid
-        return value_array    
+        return value_array,time_array    
     if uniform_timearray_input is None:
         start_time=time_array_forinterp[0]
         end_time=time_array_forinterp[-1]
@@ -194,10 +195,13 @@ def resampleUniformSpacing(time_array,value_array,value_mask,uniform_timstep=0.0
 
     if not is_quaternion:
         #Runs the interpolation on values and original time array that are not NaN and then uses this to re-sample 
+        
         f_interp=interpolate.interp1d(time_array_forinterp[value_mask_forinterp],value_array_forinterp[value_mask_forinterp,:],
                                         kind=method,axis=0,bounds_error=False,fill_value=np.nan)
         data_interp=f_interp(uniform_time_array[~nan_uniform_mask]) #New values sampled at regular spacing, we only do it for the time samples not mapped to NaN's
     else: #Re-sampling quaternions
+        #Re-normalize here
+        value_array_forinterp[value_mask_forinterp,:]=value_array_forinterp[value_mask_forinterp,:]/np.linalg.norm(value_array_forinterp[value_mask_forinterp,:], axis=1, keepdims=True)
         key_rots=R.from_quat(value_array_forinterp[value_mask_forinterp,:],scalar_first=True)  #Must be scalar first
         f_slerp=Slerp(time_array_forinterp[value_mask_forinterp],key_rots) #Slerp doesn't handle extrapolation
 
