@@ -15,6 +15,7 @@ import torch
 from torch.utils.data.dataset import Dataset
 import utils
 from collections import defaultdict
+from scipy.signal import butter,filtfilt,bessel
 
 
 class ALIGNDataset(Dataset):
@@ -25,10 +26,12 @@ class ALIGNDataset(Dataset):
                  is_normalize={'translation':False,'force':False,'gyro':False,'accel':False,'us':False},
                  normalize_method={'translation':'stand','force':'stand','gyro':'stand','accel':'stand','us':'basic'},
                  normalize_perSP=True,
-                 sampling_freq=12,
-                 is_filter=True,
-                 is_resample=True,
                  is_makeuniform=True,
+                 makeuniform_freq=100.0,
+                 is_filter=True,
+                 filter_cutoff_freq=5.0,
+                 is_resample=True,
+                 resampling_freq=20.0,    
                  verbose=False,show_interp=False):
         '''
         data_root (string): main directory where scans are
@@ -46,12 +49,20 @@ class ALIGNDataset(Dataset):
         'clip+lin'= clip values higher/less than 0.995*min and 0.995*max.
         For ultrasound, 'basic'=divide by 255.
         normalize_perSP (bool): We normalize data based on stats from the particular standard plane, not across all standard planes.
-        sampling_freq (int): How many samples/second (Hz) we re-sample the signal at. !!!!!!!Note: We also implement a low-pass filter with cut-off of (1/2)*sampling_freq to satisfy nyquist theorem.
-        is_filter (bool): Enables signal (pose,force,IMU) filtering by sampling_freq/2
+        is_makeuniform (bool): If set to true, makes signal of uniform spacing in time domain. makeuniform_freq is used as uniform spacing
+        makeuniform_freq (float): Frequency (Hz) for making signal on uniform grid.
+        is_filter (bool): Enables signal (pose,force,IMU) cut-off of filter_cutoff_freq       
+        filter_cutoff_freq (float): Cuttoff frequency of filter
         is_resample (bool): Enables re-sampling of signal, if this is True is_filter is set to true
-        is_makeuniform (bool): If set to true, makes signal of uniform spacing in time domain.
+        resampling_freq (float): How many samples/second (Hz) we re-sample the signal at. !!!!!!!Note: We also implement a low-pass filter with cut-off of filter_cutoff_freq.
         verbose (bool): Whether we print errors
         show_interp (bool): Whether we are doing data visualization and want to use the mask to indicate interpolation values. Leave false for training.
+
+        Signal processing pipeline is like this: 
+        Re-sample to uniform spacing by makeuniform_freq (when is_makeuniform==True) => Interpolate NaN values (when is_interpnans==True) => low pass filter to sampling_frew/2 (when is_filter==True or is_re-sample==True)
+        => Re-sample the signal to sampling_freq (when is_resample==True) 
+        Interpolation of NaN values has to go before filtering, if it is after the entire pipeline, signal looks strange
+
         '''
 
         #Update class vars
@@ -68,13 +79,18 @@ class ALIGNDataset(Dataset):
         self.end_seq_reject_perc=end_seq_reject_perc
         self.normalization_method=normalize_method
         self.normalize_perSP=normalize_perSP
-        self.sampling_freq=sampling_freq
+        self.makeuniform_freq=makeuniform_freq
         self.verbose=verbose
         self.show_interp=show_interp
         
 
         if is_resample:
             is_filter=True #We must filter signal if re-sampling
+        if resampling_freq<(2*filter_cutoff_freq):
+            resampling_freq=2*filter_cutoff_freq #Must satisfy nyquist theorem
+
+        self.filter_cutoff_freq=filter_cutoff_freq
+        self.resampling_freq=resampling_freq
 
         self.is_makeuniform=is_makeuniform        
         self.is_resample=is_resample
@@ -87,6 +103,18 @@ class ALIGNDataset(Dataset):
 
         self.stats_for_normalization={}
         self.do_compute_stats = any(self.is_normalized[k] for k in ['translation', 'force', 'gyro', 'accel'])
+
+        #Designs the low-pass filter
+        if is_makeuniform:
+           fs=makeuniform_freq #If we make the signal uniform before filtering, we have a sample rate of makeuniform_freq
+        else:
+           fs=30.0 #Else the approximate sampling rate is 30 Hz
+        self.lpf_cuttoff=self.filter_cutoff_freq
+        self.lpf_order=4
+        #self.lpf_b,self.lpf_a=bessel(self.lpf_order,self.lpf_cuttoff,btype='lowpass',fs=fs,analog=False,norm='delay')
+        self.lpf_b,self.lpf_a=butter(self.lpf_order,self.lpf_cuttoff,btype='lowpass',fs=fs,analog=False)
+
+
 
         #Loads data from .csv's and defines the sequences
         self.loadSequences()
@@ -152,14 +180,7 @@ class ALIGNDataset(Dataset):
             pose_mask = (~np.isnan(pose_array).any(axis=1)).astype(bool)
             force_mask = (~np.isnan(force_array).any(axis=1)).astype(bool)
             imu_mask = (~np.isnan(imu_array).any(axis=1)).astype(bool)
-            #We are simply ignoring NaN's
-            #Replace NaN's with zeros if not interpolating
-            if not self.is_interpnans:
-                pose_array = np.nan_to_num(pose_array, nan=0.0)
-                force_array = np.nan_to_num(force_array, nan=0.0)
-                imu_array = np.nan_to_num(imu_array, nan=0.0)
-
-
+         
             
             for plane_name,frame_range in sequence_indices_yaml.items(): #Loops for the samples between plane freezing
                 if plane_name in self.standard_planes: #The plane in the yaml is in the standard plane we are interested in
@@ -167,11 +188,17 @@ class ALIGNDataset(Dataset):
                     #Gets start/end indexes (in US index space) in csv space
                     start_idx_csv=np.where(us_frame_numbers==start_idx)[0][0]
                     end_idx_csv=np.where(us_frame_numbers==(end_idx-1))[0][0]
+                    print('start_idx_csv: '+str(start_idx_csv))
+                    print('end_idx_csv: '+str(end_idx_csv))
 
                     if self.fixed_seq_length is not None: #If using fixed sequence length, update start idx
                         start_idx_csv=(end_idx_csv-self.fixed_seq_length) if (start_idx_csv<(end_idx_csv-self.fixed_seq_length)) else start_idx_csv
                     
+                    print('start_idx_csv: '+str(start_idx_csv))
+                    print('end_idx_csv: '+str(end_idx_csv))
+
                     seq_len = end_idx_csv + 1 - start_idx_csv
+                    print('seq_len: '+str(seq_len))
 
                     #Update signal arrays and masks to be per-SP (frame_range)
                     pose_array_perplane=pose_array[start_idx_csv:end_idx_csv+1,:]
@@ -211,21 +238,21 @@ class ALIGNDataset(Dataset):
                     #Update sequence metadata object
                     self.sequence_metadata.append((participant_directory,plane_name))
 
-                    
-                    if self.is_makeuniform and not self.is_filter:
-                        
+                    ################Makes the signal uniform in the time domain with frequence makeuniform_freq#####################
+                    if self.is_makeuniform:
+                        uniform_sample_time=round(1.0/self.makeuniform_freq,4)                        
                         #We re-sample the signal to a uniform spacing defined my uniform_timestep (ms)
                         quat_array,uniform_time_array=utils.resampleUniformSpacing(time_array_perplane,pose_array_perplane[:,0:4],pose_mask_perplane,
-                                                                         uniform_timstep=0.033,method='linear',is_quaternion=True)
+                                                                         uniform_timstep=uniform_sample_time,method='linear',is_quaternion=True) #The uniform time step used is user defined
                         trans_array,_=utils.resampleUniformSpacing(time_array_perplane,pose_array_perplane[:,4:],pose_mask_perplane,
-                                                                         method=self.interp_method,uniform_timearray_input=uniform_time_array)
+                                                                         uniform_timstep=uniform_sample_time,method=self.interp_method,uniform_timearray_input=uniform_time_array)
                         pose_array_perplane=np.concatenate((quat_array,trans_array),axis=1)
                         
                         force_array_perplane,_=utils.resampleUniformSpacing(time_array_perplane,force_array_perplane,force_mask_perplane,
-                                                                         method=self.interp_method,uniform_timearray_input=uniform_time_array)
+                                                                         uniform_timstep=uniform_sample_time,method=self.interp_method,uniform_timearray_input=uniform_time_array)
                         
                         imu_array_perplane,_=utils.resampleUniformSpacing(time_array_perplane,imu_array_perplane,imu_mask_perplane,
-                                                                         method=self.interp_method,uniform_timearray_input=uniform_time_array)
+                                                                         uniform_timstep=uniform_sample_time,method=self.interp_method,uniform_timearray_input=uniform_time_array)
                         
                         #ultrasound frame numbers to only have the frame number where the uniform time array is closest to the original time array
                         closest_time_indices=np.array([
@@ -241,8 +268,80 @@ class ALIGNDataset(Dataset):
                         force_mask_perplane = (~np.isnan(force_array_perplane).any(axis=1)).astype(bool)
                         imu_mask_perplane = (~np.isnan(imu_array_perplane).any(axis=1)).astype(bool)
 
+                    #Save masks before interpolating/filtering/downsampling
+                    original_pose_mask = pose_mask_perplane.copy()
+                    original_force_mask = force_mask_perplane.copy()
+                    original_imu_mask = imu_mask_perplane.copy()
+                    original_time_array = time_array_perplane.copy() 
 
-                    ######Update the datalist that we use to compute stats to do normalization later (done before interpolating NaN's)#######
+                    #########Interpolating NaN's#########
+                    if self.is_interpnans:
+
+                        ###Interpolating
+                        #Uses slerp interpolation on the quaternions
+                        pose_mask_forinterp=~pose_mask_perplane.copy()
+                        pose_array_perplane[:,0:4]=utils.interpolateNaNRows(time_array_perplane,pose_array_perplane[:,0:4],pose_mask_forinterp,method=self.interp_method,is_quaternion=True) #Interpolates values where nan's are
+                        #Uses regular interpolation on translation
+                        pose_array_perplane[:,4:]=utils.interpolateNaNRows(time_array_perplane,pose_array_perplane[:,4:],pose_mask_forinterp,method=self.interp_method) #Interpolates values where nan's are
+                        
+                        force_mask_forinterp=~force_mask_perplane.copy()
+                        force_array_perplane=utils.interpolateNaNRows(time_array_perplane,force_array_perplane,force_mask_forinterp,method=self.interp_method) #Interpolates values where nan's are
+
+                        imu_mask_forinterp=~imu_mask_perplane.copy()
+                        imu_array_perplane=utils.interpolateNaNRows(time_array_perplane,imu_array_perplane,imu_mask_forinterp,method=self.interp_method) #Interpolates values where nan's are 
+                   
+
+                            
+                    ###################Applied LPF Filter to Signal#########################
+                    if self.is_filter:
+                        #We filter the signal, if we haven't done interpolation we ignore NaN's
+                        pose_mask_forfilter=(~np.isnan(pose_array_perplane).any(axis=1)).astype(bool)
+                        quat_array=utils.filterPreservingNaNs(pose_array_perplane[:,0:4],pose_mask_forfilter,self.lpf_b,self.lpf_a,self.lpf_order,is_quaternion=True)
+                        trans_array=utils.filterPreservingNaNs(pose_array_perplane[:,4:],pose_mask_forfilter,self.lpf_b,self.lpf_a,self.lpf_order)
+                        pose_array_perplane=np.concatenate((quat_array,trans_array),axis=1)
+
+                        force_mask_forfilter = (~np.isnan(force_array_perplane).any(axis=1)).astype(bool)
+                        force_array_perplane=utils.filterPreservingNaNs(force_array_perplane,force_mask_forfilter,self.lpf_b,self.lpf_a,self.lpf_order)
+                        imu_mask_forfilter = (~np.isnan(imu_array_perplane).any(axis=1)).astype(bool)
+                        imu_array_perplane=utils.filterPreservingNaNs(imu_array_perplane,imu_mask_forfilter,self.lpf_b,self.lpf_a,self.lpf_order)
+
+                    #################Down-Sample Signals######################
+                    if self.is_resample:
+                        downsample_time=round(1.0/self.resampling_freq,4)  
+
+                        #We re-sample the signal to a uniform spacing defined my uniform_timestep (ms), we ignore NaNs if we have not done interpolation
+                        pose_mask_fordownsample=(~np.isnan(pose_array_perplane).any(axis=1)).astype(bool)
+                        quat_array,downsampled_timearray=utils.resampleUniformSpacing(time_array_perplane,pose_array_perplane[:,0:4],pose_mask_fordownsample,
+                                                                         uniform_timstep=downsample_time,method='linear',is_quaternion=True) #The uniform time step used is user defined
+                        trans_array,_=utils.resampleUniformSpacing(time_array_perplane,pose_array_perplane[:,4:],pose_mask_fordownsample,
+                                                                         uniform_timstep=downsample_time,method=self.interp_method,uniform_timearray_input=downsampled_timearray)
+                        pose_array_perplane=np.concatenate((quat_array,trans_array),axis=1)
+                        
+                        force_mask_fordownsample = (~np.isnan(force_array_perplane).any(axis=1)).astype(bool)
+                        force_array_perplane,_=utils.resampleUniformSpacing(time_array_perplane,force_array_perplane,force_mask_fordownsample,
+                                                                         uniform_timstep=downsample_time,method=self.interp_method,uniform_timearray_input=downsampled_timearray)
+                        
+                        imu_mask_fordownsample = (~np.isnan(imu_array_perplane).any(axis=1)).astype(bool)
+                        imu_array_perplane,_=utils.resampleUniformSpacing(time_array_perplane,imu_array_perplane,imu_mask_fordownsample,
+                                                                         uniform_timstep=downsample_time,method=self.interp_method,uniform_timearray_input=downsampled_timearray)
+                        
+                        #Update valuse again
+                        #ultrasound frame numbers to only have the frame number where the re-sampled time array is closest to the previous time array
+                        closest_time_indices=np.array([
+                            np.argmin(np.abs(time_array_perplane-t)) for t in downsampled_timearray
+                        ])  #Finds indices in time_array_perplane where values are closest to downsampled_timearray
+                        us_frame_numbers_perplane=us_frame_numbers_perplane[closest_time_indices]
+
+                        #Updates the time array
+                        time_array_perplane=downsampled_timearray
+
+                        #Updates the masks:
+                        pose_mask_perplane = (~np.isnan(pose_array_perplane).any(axis=1)).astype(bool)
+                        force_mask_perplane = (~np.isnan(force_array_perplane).any(axis=1)).astype(bool)
+                        imu_mask_perplane = (~np.isnan(imu_array_perplane).any(axis=1)).astype(bool)                        
+
+
+                    ######Update the datalist to compute stats for normalization later. Compute stats for time indexes not orignally NaN#######
                     if self.do_compute_stats:
                         key = plane_name if self.normalize_perSP else 'global'
 
@@ -252,18 +351,24 @@ class ALIGNDataset(Dataset):
                         gyro_fornorm=imu_array_perplane[:,:3]
                         acc_fornorm=imu_array_perplane[:,3:]
 
+                        #Get index of values originally not-NaN in new space of the arrays if they have been re-sampled
+                        if self.is_resample:
+                            original_pose_mask=self.getResampledNaNMask(original_pose_mask,original_time_array,time_array_perplane)
+                            original_force_mask=self.getResampledNaNMask(original_force_mask,original_time_array,time_array_perplane)
+                            original_imu_mask=self.getResampledNaNMask(original_imu_mask,original_time_array,time_array_perplane)
+
                         #Run per-sequence stat tracking vars
                         stats=stats_accumulator[key]['translation']
-                        stats_accumulator[key]['translation']=self.updateStatsDictSignal(translation_fornorm[pose_mask_perplane,:],stats)
+                        stats_accumulator[key]['translation']=self.updateStatsDictSignal(translation_fornorm[original_pose_mask,:],stats)
 
                         stats=stats_accumulator[key]['force']
-                        stats_accumulator[key]['force']=self.updateStatsDictSignal(force_fornorm[force_mask_perplane,:],stats)
+                        stats_accumulator[key]['force']=self.updateStatsDictSignal(force_fornorm[original_force_mask,:],stats)
 
                         stats=stats_accumulator[key]['gyro']
-                        stats_accumulator[key]['gyro']=self.updateStatsDictSignal(gyro_fornorm[imu_mask_perplane,:],stats)
+                        stats_accumulator[key]['gyro']=self.updateStatsDictSignal(gyro_fornorm[original_imu_mask,:],stats)
 
                         stats=stats_accumulator[key]['accel']
-                        stats_accumulator[key]['accel']=self.updateStatsDictSignal(acc_fornorm[imu_mask_perplane,:],stats)
+                        stats_accumulator[key]['accel']=self.updateStatsDictSignal(acc_fornorm[original_imu_mask,:],stats)
 
                         #Read in ultrasound frames and update ultrasound stat tracking vars
 
@@ -279,28 +384,18 @@ class ALIGNDataset(Dataset):
                             stats_accumulator[key]['us']=self.updateStatsDictUS(frame,stats)
                                 
 
-                    #########Interpolating NaN's#########
                     if self.is_interpnans:
-
-                        ###Interpolating
-                        #Uses slerp interpolation on the quaternions
-                        pose_mask_forinterp=~pose_mask_perplane
-                        pose_array_perplane[:,0:4]=utils.interpolateNaNRows(time_array_perplane,pose_array_perplane[:,0:4],pose_mask_forinterp,method=self.interp_method,is_quaternion=True) #Interpolates values where nan's are
-                        #Uses regular interpolation on translation
-                        pose_array_perplane[:,4:]=utils.interpolateNaNRows(time_array_perplane,pose_array_perplane[:,4:],pose_mask_forinterp,method=self.interp_method) #Interpolates values where nan's are
-                        
-                        force_mask_forinterp=~force_mask_perplane
-                        force_array_perplane=utils.interpolateNaNRows(time_array_perplane,force_array_perplane,force_mask_forinterp,method=self.interp_method) #Interpolates values where nan's are
-
-                        imu_mask_forinterp=~imu_mask_perplane
-                        imu_array_perplane=utils.interpolateNaNRows(time_array_perplane,imu_array_perplane,imu_mask_forinterp,method=self.interp_method) #Interpolates values where nan's are                        
-
                         ###Update masks to be true for all NaN's
                         #Comment this out if we want to display in a notebook to show interpolated values (see test_ALIGNDataset.ipynb)
                         if not self.show_interp:
                             pose_mask_perplane=np.ones(pose_mask_perplane.shape,dtype=bool)
                             force_mask_perplane=np.ones(force_mask_perplane.shape,dtype=bool)
                             imu_mask_perplane=np.ones(imu_mask_perplane.shape,dtype=bool)
+                    else:
+                        #Replace NaN's with zeros if not interpolating
+                        pose_array_perplane = np.nan_to_num(pose_array_perplane, nan=0.0)
+                        force_array_perplane = np.nan_to_num(force_array_perplane, nan=0.0)
+                        imu_array_perplane = np.nan_to_num(imu_array_perplane, nan=0.0)
                     
             
 
@@ -336,6 +431,17 @@ class ALIGNDataset(Dataset):
                     }
             
 
+    def getResampledNaNMask(self,original_mask,original_time_array,new_time_array):
+        #We apply this so that when we compute stats we only do it on values that were not originally NaN (so we find times in the re-sampled space closest to those in original space)
+        valid_indices = np.where(original_mask)[0]
+        if len(valid_indices) == 0:
+            return np.zeros(len(new_time_array), dtype=bool)
+        # For each new time, check if it's close to any of the original non-NaN times
+        closest_time_indices = np.array([
+            np.argmin(np.abs(original_time_array - t)) for t in new_time_array
+        ])
+        resampled_mask = original_mask[closest_time_indices]
+        return resampled_mask
 
     def makeStatsDict(self,statsdim=3):
         #Used to initialize dictionary where we store the per-sequence values to then compute the global stats

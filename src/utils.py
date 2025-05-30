@@ -3,6 +3,7 @@ import cv2
 from scipy import interpolate
 from scipy.spatial.transform import Rotation as R
 from scipy.spatial.transform import Slerp
+from scipy.signal import butter, filtfilt, lfilter
 ###########Constants#########
 
 #APPENDAGE_T_PROBE_TRANSLATION=np.array([0.00335,0.16304,0])
@@ -235,6 +236,45 @@ def resampleUniformSpacing(time_array,value_array,value_mask,uniform_timstep=0.0
 
     return new_value_array,uniform_time_array
 
+import numpy as np
+from scipy.signal import butter, filtfilt
+
+def filterPreservingNaNs(data, mask, b, a, order,is_quaternion=False):
+    """
+    Filters rows of 2D data array using low-pass Butterworth filter,
+    skips over NaN regions using provided mask of valid values, and filters by chunk.
+
+    Parameters:
+        data: 2D data array (n_samples, n_signals), may contain NaNs
+        mask: 1D boolean array of shape (n_samples,), True where data is valid
+        b: numerator polynomials for lpf 
+        a: denominator polynomials for lpf
+        order: Butterworth filter order
+    Returns:
+        filtered_data: Same shape as data, with NaNs preserved and filtering done only on valid blocks
+    """
+
+    filtered_data = np.full_like(data, np.nan) #Inits the return array
+
+    # Find contiguous valid blocks of data (we only filter over valid blocks)
+    valid_indices = np.where(mask)[0] #Gets indices of rows where data is valid
+    if len(valid_indices) == 0:
+        return filtered_data  # All values are NaN, so we return the nan array
+
+    blocks = np.split(valid_indices, np.where(np.diff(valid_indices) > 1)[0] + 1)
+
+    for block in blocks: #Loops for the blocks of valid data
+        if len(block) <= order: #If the block is too short, we don't filter
+            continue  # Too short to filter safely
+        chunk = data[block, :]  # shape: (len(block), n_signals)
+        filtered_chunk = filtfilt(b, a, chunk, axis=0,method="gust")
+        #filtered_chunk = lfilter(b, a, chunk, axis=0)
+        filtered_data[block, :] = filtered_chunk
+    
+    if is_quaternion: #Re-normalize quaternion if we are filtering quaternion
+        filtered_data[mask,:] = filtered_data[mask,:] / np.linalg.norm(filtered_data[mask,:], axis=1, keepdims=True)
+
+    return filtered_data
 
 
 
