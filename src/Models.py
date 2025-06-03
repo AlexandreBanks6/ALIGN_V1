@@ -194,21 +194,21 @@ class ALIGNLSTM(nn.Module):
 
         if pad_mask is not None: #We are handling variable sized sequences
             #We do this by flipping the sequences so padding is at end, then using packing to pass variable sized sequences, then unflipping the output
-            lengths=pad_mask.sum(dim=1).tolist() #Get length of valid region of each sequence (B,)
+            lengths=pad_mask.sum(dim=1) #Get length of valid region of each sequence (B,)
             #Sort the input vec in descending order from longest (least padding) to shortest (most padding)
-            lengths,sort_idx=lengths.sort(descending=True)
+            lengths,sort_idx=torch.sort(lengths,descending=True)
             sort_idx=sort_idx.clone()
             input_vec=input_vec[sort_idx,:,:]
             hidden_in=hidden_in[:,sort_idx,:]
             mem_in=mem_in[:,sort_idx,:]
-
+            lengths_forpad=lengths.clone().cpu()
             input_vec=torch.flip(input_vec,dims=[1]) #Flips about sequence dimension so that padding is at end as pack_padded_sequence expects
-            packed=rnn_utils.pack_padded_sequence(input_vec,lengths,batch_first=True,enforce_sorted=True)
+            packed=rnn_utils.pack_padded_sequence(input_vec,lengths_forpad,batch_first=True,enforce_sorted=True)
 
             output_packed,(hidden_out,mem_out)=self.lstm(packed,(hidden_in,mem_in))
 
             output_unpacked,_=rnn_utils.pad_packed_sequence(output_packed,batch_first=True,padding_value=0.0,total_length=seq_len)
-            _,unsort_idx=sort_idx.sort() #Sorts the indexes back in ascending order
+            _,unsort_idx=torch.sort(sort_idx) #Sorts the indexes back in ascending order
             unsort_idx=unsort_idx.clone()
             output_unpacked=output_unpacked[unsort_idx,:,:]
             hidden_out=hidden_out[:,unsort_idx,:]
@@ -226,7 +226,8 @@ class ALIGNLSTM(nn.Module):
         x=self.fc_out(output) #Maybe add an activation here
         #Normalize the quaternion part if we are output quaternion
         if self.network_outputsize>3:   #We have quaternion and translation as output (quat,trans)
-            x[:,:,:4]=F.normalize(x[:,:,:4],p=2,dim=2)
+            quat_normalized = F.normalize(x[:,:,:4], p=2, dim=2)
+            x = torch.cat((quat_normalized, x[:,:,4:]), dim=2)
 
         if self.many_to_one:
             return x[:,-1,:],hidden_out,mem_out #x is (B,final sequence element,network_outputsize)

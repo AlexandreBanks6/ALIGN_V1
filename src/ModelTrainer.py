@@ -7,6 +7,7 @@ import os
 
 from tqdm.notebook import trange, tqdm
 import utils
+import time
 
 
 class ModelTrainer(nn.Module):
@@ -56,18 +57,21 @@ class ModelTrainer(nn.Module):
         quat_diff_deg=utils.quatAngularDiffTorch(q_pred,q_target) #(B,)
 
         #Compute Euclidean difference between translations (in meters)
-        Trans_diff=pairwise_euclidean_distance(T_pred,T_target) #(B,)
+        trans_diff=T_pred-T_target
+        trans_norm=torch.norm(trans_diff,dim=1) #Size (B,)
 
         if avgbatch:
             quat_diff_deg=quat_diff_deg.mean(dim=0)
-            Trans_diff=Trans_diff.mean(dim=0)
-        return quat_diff_deg,Trans_diff
+            trans_norm=trans_norm.mean(dim=0)
+        return quat_diff_deg,trans_norm
 
     def trainWithSeqSlices(self):
         logger_idx=-1
+        #Initialize the hidden states and memory buffers with zeros
+        
         for seq_slice in range(1,self.seq_len,self.seq_chunk):
             logger_idx+=1
-            print('Evaluating for input slice: '+str(seq_slice)+' of: '+str(self.seq_len-1))
+            print('Evaluating for input slice: '+str(seq_slice)+' of: '+str(self.seq_len))
 
             #Epoch loop
             pbar=trange(0,self.num_epochs,leave=False,desc="Epoch")
@@ -78,25 +82,35 @@ class ModelTrainer(nn.Module):
                 train_total=0
 
                 #Loops through the training loader
+                torch.cuda.synchronize()
+                prior_time = time.time()
                 for data in tqdm(self.train_loader,desc="Training",leave=False):
-                    us_seq=data['us_frames'] # (B,seq_len,C,H,W)
-                    pose_tensor=data['pose'] # (B,seq_len,7)
-                    force_tensor=data['force'] # (B,seq_len,3)
-                    imu_tensor=data['imu'] # (B,seq_len,6)
-                    pad_mask=data['pad_mask'][:,:seq_slice].to(self.device) #(B,seq_len)
-                    pad_mask=pad_mask.bool().long()
+                    torch.cuda.synchronize()
+                    start_time = time.time()
+                    us_seq=data['us_frames'][:, :seq_slice,:,:,:].to(self.device, non_blocking=True)
+                    pose_tensor=data['pose'][:, :seq_slice,:].to(self.device, non_blocking=True)
+                    force_tensor=data['force'][:, :seq_slice,:].to(self.device, non_blocking=True)
+                    imu_tensor=data['imu'][:, :seq_slice,:].to(self.device, non_blocking=True)
+                    pad_mask=data['pad_mask'][:, :seq_slice].to(self.device, non_blocking=True).bool().long() #(B,seq_len)
+                    
+                    torch.cuda.synchronize()
+                    after_data = time.time()
+                    
                     signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
-                    target=pose_tensor[:,-1,:].to(self.device)
+                    target=pose_tensor[:,-1,:]
+                    
 
-                    #Extract first seq_slice elements of sequence
-                    us_seq=us_seq[:,:seq_slice,:,:,:].to(self.device)
-                    signal_seq=signal_seq[:,:seq_slice,:].to(self.device)
-
-                    #Initialize the hidden states and memory buffers with zeros
                     hidden=torch.zeros(self.lstm_layers,us_seq.shape[0],self.lstm_hiddensize,device=self.device)
                     memory=torch.zeros(self.lstm_layers,us_seq.shape[0],self.lstm_hiddensize,device=self.device)
 
+                    torch.cuda.synchronize()
+                    after_pre = time.time()
+
                     pred,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                    
+                    torch.cuda.synchronize()
+                    after_forward = time.time()
+                    
                     loss=self.loss_fun(pred,target)
 
                     #Backprop
@@ -104,9 +118,17 @@ class ModelTrainer(nn.Module):
                     loss.backward()
                     self.optimizer.step()
 
+                    torch.cuda.synchronize()
+                    after_backward = time.time()
+                    print(f"Times (s): init={start_time-prior_time:.3f}, "
+                          f"dataload={after_data - start_time:.3f}, "
+                          f"preprocess={after_pre - after_data:.3f}, "
+                          f"fwd={after_forward - after_pre:.3f}, "
+                          f"bwd={after_backward - after_forward:.3f}")
+
                     #Log training loss per epoch per sequence slice and calculate training accuracy
                     self.training_logger['loss'][logger_idx].append(loss.item()) #Loss is appended as a list of lists in the dictionary. Outer list corresponds to seq_len, inner is loss values across epochs & batches
-                    quat_acc,trans_acc=self.calculateAccuracy(pred,target)
+                    quat_acc,trans_acc=self.calculateAccuracy(pred,target,avgbatch=True)
                     train_quat_acc+=quat_acc
                     train_trans_acc+=trans_acc
                     train_total+=1
@@ -126,18 +148,13 @@ class ModelTrainer(nn.Module):
                 with torch.no_grad():
                     #Iterate through validation data loader
                     for data in tqdm(self.valid_loader,desc="Validation",leave=False):
-                        us_seq=data['us_frames'] # (B,seq_len,C,H,W)
-                        pose_tensor=data['pose'] # (B,seq_len,7)
-                        force_tensor=data['force'] # (B,seq_len,3)
-                        imu_tensor=data['imu'] # (B,seq_len,6)
-                        pad_mask=data['pad_mask'][:,:seq_slice].to(self.device) #(B,seq_len)
-                        pad_mask=pad_mask.bool().long()
+                        us_seq=data['us_frames'][:, :seq_slice,:,:,:].to(self.device, non_blocking=True)
+                        pose_tensor=data['pose'][:, :seq_slice,:].to(self.device, non_blocking=True)
+                        force_tensor=data['force'][:, :seq_slice,:].to(self.device, non_blocking=True)
+                        imu_tensor=data['imu'][:, :seq_slice,:].to(self.device, non_blocking=True)
+                        pad_mask=data['pad_mask'][:, :seq_slice].to(self.device, non_blocking=True).bool().long() #(B,seq_len)
                         signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
-                        target=pose_tensor[:,-1,:].to(self.device)
-
-                        #Extract first seq_slice elements of sequence
-                        us_seq=us_seq[:,:seq_slice,:,:,:].to(self.device)
-                        signal_seq=signal_seq[:,:seq_slice,:].to(self.device)
+                        target=pose_tensor[:,-1,:]
 
                         #Initialize the hidden states and memory buffers with zeros
                         hidden=torch.zeros(self.lstm_layers,us_seq.shape[0],self.lstm_hiddensize,device=self.device)
@@ -161,7 +178,7 @@ class ModelTrainer(nn.Module):
                 self.valid_logger['trans_acc'][logger_idx].append(valid_trans_acc)
 
                 #Update progress bar
-                pbar.set_postfix_str('Accuracy: Train= %.2f%% (deg), %.4f%% (m); Val= %.2f%% (deg), %.4f%% (m)' % (train_quat_acc,train_trans_acc,valid_quat_acc,valid_trans_acc))
+                pbar.set_postfix_str('Error: Train= %.2f (deg), %.4f (m); Val= %.2f (deg), %.4f (m)' % (train_quat_acc,train_trans_acc,valid_quat_acc,valid_trans_acc))
                     
 
 

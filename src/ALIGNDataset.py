@@ -384,15 +384,24 @@ class ALIGNDataset(Dataset):
                         #Read in ultrasound frames and update ultrasound stat tracking vars
 
                         #Load US frames from .jpg and record stat values
+                        us_frames=[]
                         for k in us_frame_numbers_perplane:
                             frame=cv2.imread(participant_directory+'usframes\\'+str(k)+'.jpg',cv2.IMREAD_GRAYSCALE)
                             if frame is None:
+                                if self.verbose:
+                                    print('Missing US Frame: '+participant_directory+'usframes\\'+str(int(k))+'.jpg')
+                                
+                                frame=np.zeros(self.us_framesize,dtype='float32')
+                                us_frames.append(frame[None,:,:]) #Numpy array with shape (1,H,W)
                                 continue                                    
                             
+                            
                             frame=cv2.resize(frame,self.us_framesize)
+                            us_frames.append(frame[None,:,:]) #Numpy array with shape (1,H,W)
 
                             stats = stats_accumulator[key]['us']
                             stats_accumulator[key]['us']=self.updateStatsDictUS(frame,stats)
+                        us_array_perplane=np.stack(us_frames,axis=0).astype(dtype='float32') #(N,1,H,W)
                                 
 
                     if self.is_interpnans:
@@ -407,14 +416,34 @@ class ALIGNDataset(Dataset):
                         pose_array_perplane = np.nan_to_num(pose_array_perplane, nan=0.0)
                         force_array_perplane = np.nan_to_num(force_array_perplane, nan=0.0)
                         imu_array_perplane = np.nan_to_num(imu_array_perplane, nan=0.0)
+
                     
-            
+                    #Read in US frames if stats not computed
+                    if not self.do_compute_stats:
+                        #Load US frames from .jpg and record stat values
+                        us_frames=[]
+                        for k in us_frame_numbers_perplane:
+                            frame=cv2.imread(participant_directory+'usframes\\'+str(k)+'.jpg',cv2.IMREAD_GRAYSCALE)
+                            if frame is None:
+                                if self.verbose:
+                                    print('Missing US Frame: '+participant_directory+'usframes\\'+str(int(k))+'.jpg')
+                                
+                                frame=np.zeros(self.us_framesize,dtype='float32')
+                                us_frames.append(frame[None,:,:]) #Numpy array with shape (1,H,W)
+                                continue                                    
+                            
+                            
+                            frame=cv2.resize(frame,self.us_framesize)
+                            us_frames.append(frame[None,:,:]) #Numpy array with shape (1,H,W)
+                        us_array_perplane=np.stack(us_frames,axis=0).astype(dtype='float32') #(N,1,H,W)
+                    
 
                     #We update the data_by_scan to be indexed via the participant_directory and the plane name
                     self.data_by_scan[participant_directory+'_'+plane_name]={
                         'pose_array': pose_array_perplane,
                         'force_array': force_array_perplane,
                         'imu_array': imu_array_perplane,
+                        'us_array': us_array_perplane,
                         'us_framenumbers': us_frame_numbers_perplane,
                         'time_array': time_array_perplane,
                         'pose_mask': pose_mask_perplane,
@@ -440,7 +469,35 @@ class ALIGNDataset(Dataset):
                         'max':stat_vars['max'],
                         'min':stat_vars['min']
                     }
-            
+        
+        #Must run trough arrays again and normalize
+        for i in self.participants_num: #Loops for all the participants indicated in participants_num
+            ###########File names#########
+            #participant directory
+            participant_directory=self.data_root+'Phantom_'+str(i)+'\\'   
+                    
+            if not os.path.isdir(participant_directory): continue #Continues if the participant directory does not exists
+            with open(participant_directory+'FrameSeq.yaml','r') as f:
+                sequence_indices_yaml=yaml.safe_load(f) #Gets start/end sequence for every standard plane type
+                f.close()
+
+            for plane_name,frame_range in sequence_indices_yaml.items(): #Loops for the samples between plane freezing
+                if plane_name in self.standard_planes: #The plane in the yaml is in the standard plane we are interested in
+                    full_participant_data=self.data_by_scan[participant_directory+'_'+plane_name]
+
+                    ####Extract Stored Values
+                    pose_array = full_participant_data['pose_array'].copy()
+                    force_array = full_participant_data['force_array'].copy()
+                    imu_array = full_participant_data['imu_array'].copy()
+                    us_array=full_participant_data['us_array'].copy()
+                    ###########Runs Normalization on Data if we are normalizing#########
+                    pose_array,force_array,imu_array,us_array=self.normalizeData(pose_array,force_array,imu_array,us_array,plane_name)
+
+                    #Update the values in the data by scan dictonary
+                    self.data_by_scan[participant_directory+'_'+plane_name]['pose_array']=pose_array
+                    self.data_by_scan[participant_directory+'_'+plane_name]['force_array']=force_array
+                    self.data_by_scan[participant_directory+'_'+plane_name]['imu_array']=imu_array
+                    self.data_by_scan[participant_directory+'_'+plane_name]['us_array']=us_array
 
     def getResampledNaNMask(self,original_mask,original_time_array,new_time_array):
         #We apply this so that when we compute stats we only do it on values that were not originally NaN (so we find times in the re-sampled space closest to those in original space)
@@ -544,34 +601,15 @@ class ALIGNDataset(Dataset):
         full_participant_data=self.data_by_scan[scan_path+'_'+plane_name]
 
         ####Extract Stored Values
-        pose_array = full_participant_data['pose_array'].copy()
-        force_array = full_participant_data['force_array'].copy()
-        imu_array = full_participant_data['imu_array'].copy()
-        time_array=full_participant_data['time_array'].copy()
+        pose_array = full_participant_data['pose_array']
+        force_array = full_participant_data['force_array']
+        imu_array = full_participant_data['imu_array']
+        us_array=full_participant_data['us_array']
+        time_array=full_participant_data['time_array']
 
-        pose_mask = full_participant_data['pose_mask'].copy()
-        force_mask = full_participant_data['force_mask'].copy()
-        imu_mask = full_participant_data['imu_mask'].copy()
-
-
-        ##########Get US Frames######
-        us_frame_numbers=full_participant_data['us_framenumbers']
-        #Load US frames from .jpg
-        us_frames=[]
-        for i in us_frame_numbers:
-            frame=cv2.imread(scan_path+'usframes\\'+str(int(i))+'.jpg',cv2.IMREAD_GRAYSCALE)
-            if frame is None:
-                if self.verbose:
-                    print('Missing US Frame: '+scan_path+'usframes\\'+str(int(i))+'.jpg')
-                frame=np.zeros(self.us_framesize,dtype='float32')
-            
-            frame=cv2.resize(frame,self.us_framesize)
-            us_frames.append(frame[None,:,:]) #Numpy array with shape (1,H,W)
-        us_array=np.stack(us_frames,axis=0).astype(dtype='float32') #(N,1,H,W)
-
-        ###########Runs Normalization on Data if we are normalizing#########
-        #Must normalize before padding because we don't want to change the zero-padding values
-        pose_array,force_array,imu_array,us_array=self.normalizeData(pose_array,force_array,imu_array,us_array,plane_name)
+        pose_mask = full_participant_data['pose_mask']
+        force_mask = full_participant_data['force_mask']
+        imu_mask = full_participant_data['imu_mask']
 
         ###########Padding Sequence if we have global sequence length########
         length=len(time_array)
