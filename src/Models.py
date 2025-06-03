@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import torch.nn.utils.rnn as rnn_utils
 
 
 
@@ -146,6 +147,8 @@ class ALIGNLSTM(nn.Module):
             lstm_hiddensize=fcinput_size
         self.modalities=modalities
         self.many_to_one=many_to_one
+        self.lstm_hiddensize=lstm_hiddensize
+        self.network_outputsize=network_outputsize
 
         #Defines the feature extractor
         if modalities['imfeatures']==True:
@@ -158,7 +161,7 @@ class ALIGNLSTM(nn.Module):
         self.drop_out=nn.Dropout(p=0.5) #performed on input features to LSTM
 
         #Define the lstm layer
-        self.lstm=nn.LSTM(input_size=lstm_hiddensize,hidden_size=lstm_hiddensize,num_layers=lstm_layers,batch_first=True)
+        self.lstm=nn.LSTM(input_size=lstm_hiddensize,hidden_size=lstm_hiddensize,num_layers=lstm_layers,batch_first=True,dropout=0.5) #Maybe try making this bi-directional
 
         #Output FC Layer
         self.fc_out=nn.Linear(lstm_hiddensize,network_outputsize)
@@ -167,10 +170,11 @@ class ALIGNLSTM(nn.Module):
         #self.act=nn.Sigmoid()
         self.act=nn.ReLU()
     
-    def forward(self,input_image,input_signals,hidden_in,mem_in):
+    def forward(self,input_image,input_signals,hidden_in,mem_in,seq_len,pad_mask=None):
         '''
         input_image: (B,seq_len,imagechannels_in,input_imagedim,input_imagedim)
         input_signal: (B,seq_len,N) where N is the # of input modality signals
+        pad_mask: (B,seq_len) 0 where padding has been added (input sequences are front padded) 1 elsewhere
         '''
 
         if self.modalities['imfeatures']==True:
@@ -183,12 +187,46 @@ class ALIGNLSTM(nn.Module):
              output_features=torch.cat((img_features,input_signals),dim=2) #input_signals is (B,seq_len,N) where N depends on the number of input modality signals
 
         else:
-            output_features=input_signals #Always at least have quat and trans as input data
+            output_features=input_signals #Always at least have quat or trans as input data
         
         input_vec=self.act(self.fc_in(output_features)) #Maybe add an activation here?
-        input_vec=self.drop_out(input_vec)
-        output,(hidden_out,mem_out)=self.lstm(input_vec,(hidden_in,mem_in))
+        input_vec=self.drop_out(input_vec) #(B,seq_len,lstm_hiddensize)
+
+        if pad_mask is not None: #We are handling variable sized sequences
+            #We do this by flipping the sequences so padding is at end, then using packing to pass variable sized sequences, then unflipping the output
+            lengths=pad_mask.sum(dim=1).tolist() #Get length of valid region of each sequence (B,)
+            #Sort the input vec in descending order from longest (least padding) to shortest (most padding)
+            lengths,sort_idx=lengths.sort(descending=True)
+            sort_idx=sort_idx.clone()
+            input_vec=input_vec[sort_idx,:,:]
+            hidden_in=hidden_in[:,sort_idx,:]
+            mem_in=mem_in[:,sort_idx,:]
+
+            input_vec=torch.flip(input_vec,dims=[1]) #Flips about sequence dimension so that padding is at end as pack_padded_sequence expects
+            packed=rnn_utils.pack_padded_sequence(input_vec,lengths,batch_first=True,enforce_sorted=True)
+
+            output_packed,(hidden_out,mem_out)=self.lstm(packed,(hidden_in,mem_in))
+
+            output_unpacked,_=rnn_utils.pad_packed_sequence(output_packed,batch_first=True,padding_value=0.0,total_length=seq_len)
+            _,unsort_idx=sort_idx.sort() #Sorts the indexes back in ascending order
+            unsort_idx=unsort_idx.clone()
+            output_unpacked=output_unpacked[unsort_idx,:,:]
+            hidden_out=hidden_out[:,unsort_idx,:]
+            mem_out=mem_out[:,unsort_idx,:]
+
+
+
+            output=torch.flip(output_unpacked,dims=[1])
+        
+        else:
+
+            output,(hidden_out,mem_out)=self.lstm(input_vec,(hidden_in,mem_in))
+
+
         x=self.fc_out(output) #Maybe add an activation here
+        #Normalize the quaternion part if we are output quaternion
+        if self.network_outputsize>3:   #We have quaternion and translation as output (quat,trans)
+            x[:,:,:4]=F.normalize(x[:,:,:4],p=2,dim=2)
 
         if self.many_to_one:
             return x[:,-1,:],hidden_out,mem_out #x is (B,final sequence element,network_outputsize)

@@ -4,6 +4,8 @@ from scipy import interpolate
 from scipy.spatial.transform import Rotation as R
 from scipy.spatial.transform import Slerp
 from scipy.signal import butter, filtfilt, lfilter
+import torch
+import torch.nn.functional as F
 ###########Constants#########
 
 #APPENDAGE_T_PROBE_TRANSLATION=np.array([0.00335,0.16304,0])
@@ -292,3 +294,39 @@ def safeRotationToQuat(matrix,scalar_first=True):
         return quat
     except (ValueError, np.linalg.LinAlgError):
         return np.full(4, np.nan)
+    
+
+
+
+#################Functions to compute angular difference between quaternions using Torch########################
+
+def quatAngularDiffTorch(q1,q2):
+    #q1 and q2 are of dim (B,4), where B is the batch size
+    #Quaternions are already normalized
+    #First element of quaternion is scalar
+    q1_inv=quatInverseTorch(q1)
+    q_err=quatMultiplyTorch(q2,q1_inv)
+    err_w=torch.clamp(q_err[:,0],min=-1.0,max=1.0) #Clamp to ensure no NaNs in acos
+    angle_rad=2*torch.acos(torch.abs(err_w))
+    angle_deg=torch.rad2deg(angle_rad)
+    return angle_deg
+
+
+def quatInverseTorch(q):
+    #First element of quaternion is scalar
+    w,x,y,z=q.unbind(dim=-1)
+    q_inv=torch.stack([w,-x,-y,-z],dim=-1) #Creates the inverse of q
+    #q_inv=F.normalize(q_inv,p=2,dim=-1) #Ensures it is normalized
+    return q_inv
+
+def quatMultiplyTorch(q1,q2):
+    w1,x1,y1,z1=q1.unbind(dim=-1)
+    w2,x2,y2,z2=q2.unbind(dim=-1)
+
+    w=w1*w2-x1*x2-y1*y2-z1*z2
+    x=w1*x2+x1*w2+y1*z2-z1*y2
+    y=w1*y2-x1*z2+y1*w2+z1*x2
+    z=w1*z2+x1*y2-y1*x2+z1*w2
+
+    prod=torch.stack([w,x,y,z],dim=-1)
+    return prod
