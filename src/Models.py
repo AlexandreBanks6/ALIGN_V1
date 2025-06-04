@@ -222,15 +222,19 @@ class ALIGNLSTM(nn.Module):
 
             output,(hidden_out,mem_out)=self.lstm(input_vec,(hidden_in,mem_in))
 
+        #Only pass final output through activation layer if doing many-to-one
+        if self.many_to_one:
+            lstm_output=output[:,-1:,:] #lstm_output is (B,1,lstm_hiddensize) because we preserve sequence dimension
+        else:
+            lstm_output=output #lstm_output is (B,seq_len,lstm_hiddensize)
 
-        x=self.fc_out(output) #Maybe add an activation here
+        #x is (B,seq_len,network_outputsize) or (B,1,network_outputsize) depending on above
+        x=self.fc_out(lstm_output) #Maybe add an activation here
         #Normalize the quaternion part if we are output quaternion
         if self.network_outputsize>3:   #We have quaternion and translation as output (quat,trans)
             quat_normalized = F.normalize(x[:,:,:4], p=2, dim=2)
             x = torch.cat((quat_normalized, x[:,:,4:]), dim=2)
 
-        if self.many_to_one:
-            return x[:,-1,:],hidden_out,mem_out #x is (B,final sequence element,network_outputsize)
-        else:
-            return x,hidden_out,mem_out #x is entire sequence (B,seq_len,network_outputsize)
+
+        return x,hidden_out,mem_out
     

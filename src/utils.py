@@ -307,8 +307,8 @@ def quatAngularDiffTorch(q1,q2,convert_to_deg=True):
     #First element of quaternion is scalar
     q1_inv=quatInverseTorch(q1)
     q_err=quatMultiplyTorch(q2,q1_inv)
-    err_w=torch.clamp(q_err[:,0],min=-1.0,max=1.0) #Clamp to ensure no NaNs in acos
-    angle_return=2*torch.acos(torch.abs(err_w))
+    err_w=torch.clamp(q_err[:,:,0],min=-1.0,max=1.0) #Clamp to ensure no NaNs in acos
+    angle_return=2*torch.acos(torch.abs(err_w)) #(B,T)
     if convert_to_deg:
         angle_return=torch.rad2deg(angle_return)
     return angle_return
@@ -338,24 +338,22 @@ class CustomLossFun(nn.Module):
     def __init__(self):
         super().__init__()
     def forward(self,pred,target):
-        #Input pred & target are dimenion (B,1,7), squeeze to (B,7)
-        pred_new=torch.squeeze(pred,1)
-        target_new=torch.squeeze(target,1)
-
+        #Input pred & target are dimenion (B,1,7) for many-to-one or (B,T,7) for many-to-many
+        #This loss function generalizes for both cases
         #Extract quaternion and translation components
-        q_pred=pred_new[:,:4]
-        q_target=target_new[:,:4]
+        q_pred=pred[:,:,:4] #(B,T,4) where T=1 for many-to-one
+        q_target=target[:,:,:4] #(B,T,4) where T=1 for many-to-one
 
-        T_pred=pred_new[:,4:]
-        T_target=target_new[:,4:]
+        T_pred=pred[:,:,4:] #(B,T,4) where T=1 for many-to-one
+        T_target=target[:,:,4:] #(B,T,4) where T=1 for many-to-one
 
         #Quaternion loss (angular difference in rad, divide by pi for normalized)
-        quat_loss=quatAngularDiffTorch(q_pred,q_target,convert_to_deg=False)
-        quat_loss=torch.div(quat_loss,3.14159) #Size (B,)
-
+        quat_loss=quatAngularDiffTorch(q_pred,q_target,convert_to_deg=False) #Size (B,T)
+        
+        quat_loss=torch.div(quat_loss,3.14159)  #Normalize by pi because largest angle we can get is pi
         #For now we will try Euclidean distance, can try MSE if wanted
-        trans_diff=T_pred-T_target
-        trans_loss=torch.norm(trans_diff,dim=1) #Size (B,)
-        total_loss=quat_loss+trans_loss #Size (B,)
-        avg_batch_loss=total_loss.mean(dim=0)
+        trans_diff=T_pred-T_target #T_pred and T_target are already normalized
+        trans_loss=torch.norm(trans_diff,dim=2) #Size (B,T)
+        total_loss=quat_loss+trans_loss #Size (B,T)
+        avg_batch_loss=total_loss.mean() #Scalar (mean across all batches and sequences)
         return avg_batch_loss

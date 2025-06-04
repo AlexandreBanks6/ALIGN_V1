@@ -25,6 +25,8 @@ class ALIGNDataset(Dataset):
                  is_reject=False,rejectseq_perc={'pose':0.14,'force':0.12,'imu':0.25},end_seq_reject_perc=0.05,
                  is_normalize={'translation':False,'force':False,'gyro':False,'accel':False,'us':False},
                  normalize_method={'translation':'stand','force':'stand','gyro':'stand','accel':'stand','us':'basic'},
+                 stats_for_normalization=None,
+                 do_compute_stats=True,
                  normalize_perSP=True,
                  is_makeuniform=True,
                  makeuniform_freq=100.0,
@@ -50,6 +52,8 @@ class ALIGNDataset(Dataset):
         normalize_method (dict of floats): 'stand'= subtract mean & divide by std. 'lin'= subtract min divide by (max-min) range. 'stand+clip'=standardize, then clip values outside +-3*std.
         'clip+lin'= clip values higher/less than 0.995*min and 0.995*max.
         For ultrasound, 'basic'=divide by 255.
+        stats_for_normalization (None or dict): We pass pre-computed stats (let's say from the training dataset)
+        do_compute_stats (Bool): If we re-compute the stats using this dataset (should be true for training dataset)
         normalize_perSP (bool): We normalize data based on stats from the particular standard plane, not across all standard planes.
         is_makeuniform (bool): If set to true, makes signal of uniform spacing in time domain. makeuniform_freq is used as uniform spacing
         makeuniform_freq (float): Frequency (Hz) for making signal on uniform grid.
@@ -109,11 +113,15 @@ class ALIGNDataset(Dataset):
 
 
         self.data_by_scan={} #csv data stored per scan
-        self.sequence_metadata=[] #List containing scan_path,start_idx,end_idx (length is number of sequences (so number of scans times number of standard planes))
+        self.sequence_metadata=[] #List containing scan path and plane name as tuple
         #Sequences include us frames, pose, force and imu
+        if stats_for_normalization is None:
+            self.stats_for_normalization={}
+        else:
+            self.stats_for_normalization=stats_for_normalization
+        self.do_compute_stats = do_compute_stats
 
-        self.stats_for_normalization={}
-        self.do_compute_stats = any(self.is_normalized[k] for k in ['translation', 'force', 'gyro', 'accel'])
+        self.stats_for_normalization_gpu={} #This will hold stats as tensors that are used on the GPU for unormalization
 
         #Designs the low-pass filter
         if is_makeuniform:
@@ -390,17 +398,15 @@ class ALIGNDataset(Dataset):
                             if frame is None:
                                 if self.verbose:
                                     print('Missing US Frame: '+participant_directory+'usframes\\'+str(int(k))+'.jpg')
-                                
                                 frame=np.zeros(self.us_framesize,dtype='float32')
                                 us_frames.append(frame[None,:,:]) #Numpy array with shape (1,H,W)
                                 continue                                    
-                            
-                            
+                                                        
                             frame=cv2.resize(frame,self.us_framesize)
                             us_frames.append(frame[None,:,:]) #Numpy array with shape (1,H,W)
-
                             stats = stats_accumulator[key]['us']
                             stats_accumulator[key]['us']=self.updateStatsDictUS(frame,stats)
+
                         us_array_perplane=np.stack(us_frames,axis=0).astype(dtype='float32') #(N,1,H,W)
                                 
 
@@ -416,11 +422,10 @@ class ALIGNDataset(Dataset):
                         pose_array_perplane = np.nan_to_num(pose_array_perplane, nan=0.0)
                         force_array_perplane = np.nan_to_num(force_array_perplane, nan=0.0)
                         imu_array_perplane = np.nan_to_num(imu_array_perplane, nan=0.0)
-
                     
-                    #Read in US frames if stats not computed
+
                     if not self.do_compute_stats:
-                        #Load US frames from .jpg and record stat values
+                        #Load US frames from .jpg
                         us_frames=[]
                         for k in us_frame_numbers_perplane:
                             frame=cv2.imread(participant_directory+'usframes\\'+str(k)+'.jpg',cv2.IMREAD_GRAYSCALE)
@@ -436,14 +441,19 @@ class ALIGNDataset(Dataset):
                             frame=cv2.resize(frame,self.us_framesize)
                             us_frames.append(frame[None,:,:]) #Numpy array with shape (1,H,W)
                         us_array_perplane=np.stack(us_frames,axis=0).astype(dtype='float32') #(N,1,H,W)
-                    
+                   
+                    #######We cache the ultrasound frames array to a .npy file for faster loading in __getitem__ so we don't need to do pre-processing########
+                    participant_name=participant_directory.rstrip('\\').split('\\')[-1] #Gets the part of the file name on the external drive that refers to the participant directory
+                    cache_dir='usframes_cache\\'+participant_name+'\\' #Cache directory is under current project directory
+                    os.makedirs(cache_dir,exist_ok=True) #Makes the directory if it doesn't exist
+                    cache_file=cache_dir+plane_name+'.npy'
+                    np.save(cache_file,us_array_perplane) #Save ultrasound array to cache file for fast load in __getitem__
 
                     #We update the data_by_scan to be indexed via the participant_directory and the plane name
                     self.data_by_scan[participant_directory+'_'+plane_name]={
                         'pose_array': pose_array_perplane,
                         'force_array': force_array_perplane,
                         'imu_array': imu_array_perplane,
-                        'us_array': us_array_perplane,
                         'us_framenumbers': us_frame_numbers_perplane,
                         'time_array': time_array_perplane,
                         'pose_mask': pose_mask_perplane,
@@ -470,34 +480,33 @@ class ALIGNDataset(Dataset):
                         'min':stat_vars['min']
                     }
         
-        #Must run trough arrays again and normalize
-        for i in self.participants_num: #Loops for all the participants indicated in participants_num
-            ###########File names#########
-            #participant directory
-            participant_directory=self.data_root+'Phantom_'+str(i)+'\\'   
-                    
-            if not os.path.isdir(participant_directory): continue #Continues if the participant directory does not exists
-            with open(participant_directory+'FrameSeq.yaml','r') as f:
-                sequence_indices_yaml=yaml.safe_load(f) #Gets start/end sequence for every standard plane type
-                f.close()
+        #Must run trough arrays again and normalize the signals (note the ultrasound is stored in cache as .npy)
+        for scan_path,plane_name in self.sequence_metadata:
+            full_participant_data=self.data_by_scan[scan_path+'_'+plane_name]
 
-            for plane_name,frame_range in sequence_indices_yaml.items(): #Loops for the samples between plane freezing
-                if plane_name in self.standard_planes: #The plane in the yaml is in the standard plane we are interested in
-                    full_participant_data=self.data_by_scan[participant_directory+'_'+plane_name]
+            ####Extract Stored Signal Values
+            pose_array = full_participant_data['pose_array'].copy()
+            force_array = full_participant_data['force_array'].copy()
+            imu_array = full_participant_data['imu_array'].copy()
 
-                    ####Extract Stored Values
-                    pose_array = full_participant_data['pose_array'].copy()
-                    force_array = full_participant_data['force_array'].copy()
-                    imu_array = full_participant_data['imu_array'].copy()
-                    us_array=full_participant_data['us_array'].copy()
-                    ###########Runs Normalization on Data if we are normalizing#########
-                    pose_array,force_array,imu_array,us_array=self.normalizeData(pose_array,force_array,imu_array,us_array,plane_name)
+            ####Extract cached ultrasound frames
+            participant_name=scan_path.rstrip('\\').split('\\')[-1]
+            cache_dir='usframes_cache\\'+participant_name+'\\'
+            cache_file=cache_dir+plane_name+'.npy'
+            us_array=np.load(cache_file)
 
-                    #Update the values in the data by scan dictonary
-                    self.data_by_scan[participant_directory+'_'+plane_name]['pose_array']=pose_array
-                    self.data_by_scan[participant_directory+'_'+plane_name]['force_array']=force_array
-                    self.data_by_scan[participant_directory+'_'+plane_name]['imu_array']=imu_array
-                    self.data_by_scan[participant_directory+'_'+plane_name]['us_array']=us_array
+            ###########Runs Normalization on Data if we are normalizing#########
+            pose_array,force_array,imu_array,us_array=self.normalizeData(pose_array,force_array,imu_array,us_array,plane_name)
+
+            #Update the values in the data by scan dictonary
+            self.data_by_scan[scan_path+'_'+plane_name]['pose_array']=pose_array
+            self.data_by_scan[scan_path+'_'+plane_name]['force_array']=force_array
+            self.data_by_scan[scan_path+'_'+plane_name]['imu_array']=imu_array
+
+            #Stores new array to cache
+            np.save(cache_file,us_array)
+
+    
 
     def getResampledNaNMask(self,original_mask,original_time_array,new_time_array):
         #We apply this so that when we compute stats we only do it on values that were not originally NaN (so we find times in the re-sampled space closest to those in original space)
@@ -548,15 +557,16 @@ class ALIGNDataset(Dataset):
         
         if self.is_normalized['translation']:
             pose_array[:,4:]=self.pickMethodAndRunNormalization(pose_array[:,4:],self.stats_for_normalization[key]['translation'],self.normalization_method['translation'])
+
         if self.is_normalized['force']:
-           force_array=self.pickMethodAndRunNormalization(force_array,self.stats_for_normalization[key]['force'],self.normalization_method['force'])
+            force_array=self.pickMethodAndRunNormalization(force_array,self.stats_for_normalization[key]['force'],self.normalization_method['force'])
 
         if self.is_normalized['gyro']:
             imu_array[:,:3]=self.pickMethodAndRunNormalization(imu_array[:,:3],self.stats_for_normalization[key]['gyro'],self.normalization_method['gyro'])
 
         if self.is_normalized['accel']:
             imu_array[:,3:]=self.pickMethodAndRunNormalization(imu_array[:,3:],self.stats_for_normalization[key]['accel'],self.normalization_method['accel'])
-        
+            
         if self.is_normalized['us']:
             us_array=self.pickMethodAndRunNormalization(us_array,self.stats_for_normalization[key]['us'],self.normalization_method['us'])
 
@@ -587,9 +597,72 @@ class ALIGNDataset(Dataset):
             raise ValueError(f"Unsupported normalization method: {method}")
         
         return values
+    
+    def castStatDictsToTensorAndDevice(self,device):
+        #This casts the dict used for unormalization to the device and converts to tensor
+        #We only need to unormalize the translation because our ouput of model is only translation and quaternion
+        target_sps=self.standard_planes if self.normalize_perSP else ['global'] #Are we separating stats for normalization per standard plane type of doing normalization globally
+
+        for key in target_sps:
+            mean_val=self.stats_for_normalization[key]['translation']['mean'].copy()
+            std_val=self.stats_for_normalization[key]['translation']['std'].copy()
+            max_val=self.stats_for_normalization[key]['translation']['max'].copy()
+            min_val=self.stats_for_normalization[key]['translation']['min'].copy()
+
+            #Converts the values to tensors and casts to device
+            mean_val=torch.tensor(mean_val,dtype=torch.float32,device=device)
+            std_val=torch.tensor(std_val,dtype=torch.float32,device=device)
+            max_val=torch.tensor(max_val,dtype=torch.float32,device=device)
+            min_val=torch.tensor(min_val,dtype=torch.float32,device=device)
+
+            self.stats_for_normalization_gpu[key]={
+                'mean':mean_val,
+                'std':std_val,
+                'max':max_val,
+                'min':min_val
+            }
+
+    def unormalizeTranslationOnGPU(self,translation_data,plane_names,device):
+        #Translation data is a (B,T,3) tensor, where T=1 for many-to-one LSTM's
+        #plane_name is a list of strings giving the standard plane per batch sample (along dimenion B) => size B
+        #Returns: translation_data (B,T,3) in unormalized space
+
+        #First, check if we actually normalized translation data in the first place
+        if not self.is_normalized['translation']:
+            return translation_data
+        
+        #Gets normalization method
+        norm_method=self.normalization_method['translation']
+
+        #Gather stats for each sample in the batch (B)
+        mean_vals, std_vals, max_vals, min_vals = [], [], [], []
+
+        for sp in plane_names: #Loops for the standard planes in the plane_names list
+            key = sp if self.normalize_perSP else 'global'
+            stats=self.stats_for_normalization_gpu[key]
+
+            #Append the stats shape: (3,) to a list
+            mean_vals.append(stats['mean'])
+            std_vals.append(stats['std'])
+            max_vals.append(stats['max'])
+            min_vals.append(stats['min'])
+        
+         # Stack into (B, 1, 3) tensors to broadcast over T
+        mean_vals = torch.stack(mean_vals).to(device).unsqueeze(1)  # (B, 1, 3)
+        std_vals  = torch.stack(std_vals).to(device).unsqueeze(1)
+        max_vals  = torch.stack(max_vals).to(device).unsqueeze(1)
+        min_vals  = torch.stack(min_vals).to(device).unsqueeze(1)
 
 
-
+        if norm_method in ['stand','stand+clip']:
+            translation_data=translation_data*(std_vals+1e-10)+mean_vals
+        elif norm_method in ['lin','clip+lin']:
+            translation_data=translation_data*(max_vals-min_vals+1e-10)+min_vals
+        else:
+            raise ValueError(f"Unsupported normalization method: {norm_method}")
+            
+        return translation_data
+            
 
 
     def __len__(self):
@@ -604,12 +677,18 @@ class ALIGNDataset(Dataset):
         pose_array = full_participant_data['pose_array']
         force_array = full_participant_data['force_array']
         imu_array = full_participant_data['imu_array']
-        us_array=full_participant_data['us_array']
         time_array=full_participant_data['time_array']
 
         pose_mask = full_participant_data['pose_mask']
         force_mask = full_participant_data['force_mask']
         imu_mask = full_participant_data['imu_mask']
+
+        #####Get US Frames########
+        #Loads them in from cache .npy files =>This optimizes loading speed
+        participant_name=scan_path.rstrip('\\').split('\\')[-1]
+        cache_dir='usframes_cache\\'+participant_name+'\\'
+        cache_file=cache_dir+plane_name+'.npy'
+        us_array=np.load(cache_file)
 
         ###########Padding Sequence if we have global sequence length########
         length=len(time_array)
