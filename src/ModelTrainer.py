@@ -118,7 +118,6 @@ class ModelTrainer(nn.Module):
             random.shuffle(seq_slices) #Randomly shuffles the sequence slices that we loop through
 
             for seq_slice in tqdm(seq_slices,desc="Train Slice",leave=False):
-                print('Training for input slice: '+str(seq_slice))
 
                 train_quat_acc=0.0
                 train_trans_acc=0.0
@@ -194,7 +193,6 @@ class ModelTrainer(nn.Module):
             self.model.eval() #Set model to evaluation mode for this epoch
             with torch.no_grad():
                 for seq_slice in tqdm(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk),desc="Valid Slice",leave=False): #For validation we loop through the sequence slices in order
-                    print('Validating for input slice: '+str(seq_slice)+' of: '+str(self.seq_len))
                     valid_quat_acc=0.0
                     valid_trans_acc=0.0
                     valid_total=0
