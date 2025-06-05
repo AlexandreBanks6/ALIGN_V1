@@ -9,6 +9,7 @@ import torch.nn.functional as F
 import torch.nn as nn
 import matplotlib.pyplot as plt
 import math
+import json
 ###########Constants#########
 
 #APPENDAGE_T_PROBE_TRANSLATION=np.array([0.00335,0.16304,0])
@@ -363,7 +364,7 @@ class CustomLossFun(nn.Module):
 
 
 #########################Results Plotting Functions#######################
-def plotTrainingLoss(training_logger): #Plots training loss against epochs as multiple lines depending on sequence slice
+def plotTrainingLoss(training_logger,save_file=None,seq_cunk_conversion=None): #Plots training loss against epochs as multiple lines depending on sequence slice
     loss_dict=training_logger['loss']
     num_slices=len(loss_dict) #The number of slices that we looped through in training
     ncols=3
@@ -376,11 +377,13 @@ def plotTrainingLoss(training_logger): #Plots training loss against epochs as mu
     #Sort the loss_dict.items() based on seq_slice length
 
     for i, (seq_slice, losses) in enumerate(sorted(loss_dict.items())):
-        axs[i].plot(losses, label=f'Seq Slice {seq_slice}')
-        axs[i].set_title(f"Loss vs. Seq Slice {seq_slice}")
-        axs[i].set_xlabel("Epoch")
+        axs[i].plot(losses)
+        if seq_cunk_conversion is not None:
+            axs[i].set_title(f"Loss vs. Seq Slice: {seq_slice/seq_cunk_conversion} (s)")
+        else:
+            axs[i].set_title(f"Loss vs. Seq Slice: {seq_slice} (samples)")
+        axs[i].set_xlabel("Epoch x Batch")
         axs[i].set_ylabel("Loss")
-        axs[i].legend()
     
     #Turn off any extra plots in the subplots
     for j in range(i+1, len(axs)):
@@ -388,8 +391,11 @@ def plotTrainingLoss(training_logger): #Plots training loss against epochs as mu
     plt.tight_layout()
     plt.show()
 
+    if save_file is not None:
+        fig.savefig(save_file,format='svg',dpi=600)
 
-def plotTrainValidAccuracies(training_logger, valid_logger,signal_type='quat_acc'): #Plots training and validation accuracies on same plots against epochs, with different plots for difference seq_slices
+
+def plotTrainValidAccuracies(training_logger, valid_logger,signal_type='quat_acc',save_file=None,trans_units='cm',seq_cunk_conversion=None): #Plots training and validation accuracies on same plots against epochs, with different plots for difference seq_slices
     train_dict = training_logger[signal_type]
     valid_dict = valid_logger[signal_type]
     num_slices = len(train_dict)
@@ -403,15 +409,28 @@ def plotTrainValidAccuracies(training_logger, valid_logger,signal_type='quat_acc
     for i, seq_slice in enumerate(sorted(train_dict.keys())):
         train_acc = train_dict[seq_slice]
         valid_acc = valid_dict[seq_slice]
+        if signal_type=='trans_acc' and trans_units=='cm':
+            #Convert m to cm
+            train_acc=[val*100 for val in train_acc]
+            valid_acc=[val*100 for val in valid_acc]
 
         axs[i].plot(train_acc, label='Train')
         axs[i].plot(valid_acc, label='Valid')
-        axs[i].set_title(signal_type+f"vs Seq Slice {seq_slice}")
+        if signal_type=='trans_acc':
+            signal_title="Translation Error"
+        else:
+            signal_title="Quaternion Error"
+
+        if seq_cunk_conversion is not None:
+            axs[i].set_title(signal_title+f" vs Seq Slice: {seq_slice/seq_cunk_conversion} (s)")
+        else:
+            axs[i].set_title(signal_title+f" vs Seq Slice: {seq_slice} (samples)")
+
         axs[i].set_xlabel("Epoch")
         if signal_type=='quat_acc':
             axs[i].set_ylabel("Angular Error (deg)")
         elif signal_type=='trans_acc':
-            axs[i].set_ylabel("Translation Error (m)")
+            axs[i].set_ylabel('Translation Error ('+trans_units+')')
 
         axs[i].legend()
 
@@ -421,28 +440,84 @@ def plotTrainValidAccuracies(training_logger, valid_logger,signal_type='quat_acc
     plt.tight_layout()
     plt.show()
 
+    if save_file is not None:
+        fig.savefig(save_file,format='svg',dpi=600)
 
-def plotTestAccuracy_VsSeqLen(test_logger):
+
+def plotTestAccuracy_VsSeqLen(test_logger,save_file=None,trans_units='cm',seq_cunk_conversion=None):
     quat_dict = test_logger['quat_acc']
     trans_dict = test_logger['trans_acc']
 
     seq_lens = sorted(quat_dict.keys())  # Sorted by input slice
 
-    quat_errs = [quat_dict[seq][0] for seq in seq_lens]
-    trans_errs = [trans_dict[seq][0] for seq in seq_lens]
+    quat_errs = [quat_dict[seq] for seq in seq_lens]
+    trans_errs = [trans_dict[seq] for seq in seq_lens]
+    if trans_units=='cm':
+        #Convert from m to cm
+        trans_errs=[[val*100 for val in sublist] for sublist in trans_errs]
+    
+    if seq_cunk_conversion is not None:
+        seq_lens=[val/seq_cunk_conversion for val in seq_lens]
+        seq_title='Sequence Length (s)'
+    else:
+        seq_title='Sequence Length (samples)'
 
     fig, axs = plt.subplots(1,2)
     fig.set_size_inches(18.5, 10.5)
-    axs[0].plot(seq_lens, quat_errs,color='b')
+    #Boxplot of quaternions
+    axs[0].boxplot(quat_errs,positions=range(len(seq_lens)),patch_artist=True)
+    axs[0].set_xticks(range(len(seq_lens)))
+    axs[0].set_xticklabels(seq_lens)
     axs[0].set_title('Quaternion Error vs. Sequence Length')
-    axs[0].set_xlabel('Sequence Length')
+    axs[0].set_xlabel(seq_title)
     axs[0].set_ylabel("Angular Error (deg)")
-    axs[1].plot(seq_lens, trans_errs,color='r')
+
+    axs[1].boxplot(trans_errs,positions=range(len(seq_lens)),patch_artist=True)
+    axs[1].set_xticks(range(len(seq_lens)))
+    axs[1].set_xticklabels(seq_lens)
     axs[1].set_title('Translation Error vs. Sequence Length')
-    axs[1].set_xlabel('Sequence Length')
-    axs[1].set_ylabel("Translation Error (m)")
+    axs[1].set_xlabel(seq_title)
+    axs[1].set_ylabel('Translation Error ('+trans_units+')')
     plt.tight_layout()
     plt.show()
+
+    if save_file is not None:
+        fig.savefig(save_file,format='svg',dpi=600)
+
+def computeTestStats(test_logger,save_file=None,trans_units='cm'):
+    quat_dict = test_logger['quat_acc']
+    trans_dict = test_logger['trans_acc']
+    seq_lens = sorted(quat_dict.keys())  # Sorted by input slice
+
+    #Gets lists of list size: (seq_lens,Bt) where Bt is batch size of testing script
+    quat_errs = [quat_dict[seq] for seq in seq_lens]
+    trans_errs = [trans_dict[seq] for seq in seq_lens]
+    if trans_units=='cm':
+        #Convert from m to cm
+        trans_errs=[[val*100 for val in sublist] for sublist in trans_errs]
+
+    quat_errs=np.array(quat_errs,dtype='float32')
+    trans_errs=np.array(trans_errs,dtype='float32')
+
+    quat_err_avg=float(np.mean(quat_errs))
+    quat_err_std=float(np.std(quat_errs))
+
+    trans_err_avg=float(np.mean(trans_errs))
+    trans_err_std=float(np.std(trans_errs))
+
+    print(f'Translation Error: {trans_err_avg:.2f} (STD={trans_err_std:.2f}) {trans_units}')
+    print(f'Quaternion Error: {quat_err_avg:.2f} (STD={quat_err_std:.2f}) degrees')
+    results_dict={
+        'Translation AVG': trans_err_avg,
+        'Translation STD': trans_err_std,
+        'Quaternion AVG': quat_err_avg,
+        'Quaternion STD': quat_err_std
+    }
+    if save_file is not None:
+        with open(save_file,"w") as f:
+            json.dump(results_dict,f)
+
+
 
 
 

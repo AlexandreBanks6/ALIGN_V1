@@ -9,6 +9,7 @@ import random
 from tqdm.notebook import trange, tqdm
 import utils
 import time
+import json
 
 
 class ModelTrainer(nn.Module):
@@ -40,6 +41,14 @@ class ModelTrainer(nn.Module):
         self.checkpoint_loadpath=checkpoint_savedir+model_name_load+'.pt' if checkpoint_savedir else None
         self.start_epoch=0
         self.best_valid_acc=float(10000.0)
+
+        #Logger save path (saved at end of training)
+        logger_save_dir='logs//'+model_name_save+'//'
+        if not os.path.isdir(logger_save_dir):
+            os.mkdir(logger_save_dir)
+        
+        self.train_logger_save_path=logger_save_dir+'train_logger.json'
+        self.valid_logger_save_path=logger_save_dir+'valid_logger.json'
         
         #Load from checkpoint
         if start_from_checkpoint and os.path.isfile(self.checkpoint_loadpath):
@@ -262,6 +271,13 @@ class ModelTrainer(nn.Module):
 
             #Update progress bar
             pbar.set_postfix_str('Error: Train= %.2f (deg), %.4f (m); Val= %.2f (deg), %.4f (m)' % (train_quat_error_avg,train_trans_error_avg,valid_quat_error_avg,valid_trans_error_avg))
+        
+        #Saves the loggers to the logs folder
+        with open(self.train_logger_save_path,"w") as f:
+            json.dump(self.training_logger,f)
+
+        with open(self.valid_logger_save_path,"w") as f:
+            json.dump(self.valid_logger,f)
 
     def modelTester(self,seq_chunk,test_loader,model,test_logger,lstm_layers,lstm_hiddensize,device,seq_len):
         seq_chunk=int(seq_chunk)
@@ -300,9 +316,16 @@ class ModelTrainer(nn.Module):
                     target = torch.cat((target[:,:,:4], unormalized_translation_target), dim=2)
 
                     quat_acc,trans_acc=self.calculateAccuracy(pred,target,avgbatch=True) #Computation on GPU
-                    test_quat_acc+=quat_acc.cpu().item()
-                    test_trans_acc+=trans_acc.cpu().item()
-                    test_total+=1
+                    quat_acc=quat_acc.cpu().item()
+                    trans_acc=trans_acc.cpu().item()
+
+                    #Append validation accuracy as a list to the dictionary, we add all batches across all sequences
+                    self.logMetric(test_logger,'quat_acc',seq_slice,quat_acc)
+                    self.logMetric(test_logger,'trans_acc',seq_slice,trans_acc)
+
+                    test_quat_acc+=quat_acc
+                    test_trans_acc+=trans_acc
+                    test_total+=1                    
 
                     del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
                     del signal_seq,target,pred,hidden,memory
@@ -312,9 +335,6 @@ class ModelTrainer(nn.Module):
                 #Compute and log validation accuracy
                 test_quat_acc=test_quat_acc/test_total
                 test_trans_acc=test_trans_acc/test_total
-                #Append validation accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
-                self.logMetric(test_logger,'quat_acc',seq_slice,test_quat_acc)
-                self.logMetric(test_logger,'trans_acc',seq_slice,test_trans_acc)
 
                 #Update progress bar
                 pbar.set_postfix_str('Test Error: %.2f (deg), %.4f (m)' % (test_quat_acc,test_trans_acc))
