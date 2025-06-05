@@ -7,6 +7,8 @@ from scipy.signal import butter, filtfilt, lfilter
 import torch
 import torch.nn.functional as F
 import torch.nn as nn
+import matplotlib.pyplot as plt
+import math
 ###########Constants#########
 
 #APPENDAGE_T_PROBE_TRANSLATION=np.array([0.00335,0.16304,0])
@@ -357,3 +359,99 @@ class CustomLossFun(nn.Module):
         total_loss=quat_loss+trans_loss #Size (B,T)
         avg_batch_loss=total_loss.mean() #Scalar (mean across all batches and sequences)
         return avg_batch_loss
+    
+
+
+#########################Results Plotting Functions#######################
+def plotTrainingLoss(training_logger): #Plots training loss against epochs as multiple lines depending on sequence slice
+    loss_dict=training_logger['loss']
+    num_slices=len(loss_dict) #The number of slices that we looped through in training
+    ncols=3
+    nrows=math.ceil(num_slices/ncols)
+    fig, axs = plt.subplots(nrows, ncols)
+    fig.set_size_inches(18.5, 10.5)
+    axs = axs.flatten()
+
+    #Loop for the seq_slice and losses array in the dict
+    #Sort the loss_dict.items() based on seq_slice length
+
+    for i, (seq_slice, losses) in enumerate(sorted(loss_dict.items())):
+        axs[i].plot(losses, label=f'Seq Slice {seq_slice}')
+        axs[i].set_title(f"Loss vs. Seq Slice {seq_slice}")
+        axs[i].set_xlabel("Epoch")
+        axs[i].set_ylabel("Loss")
+        axs[i].legend()
+    
+    #Turn off any extra plots in the subplots
+    for j in range(i+1, len(axs)):
+        axs[j].axis('off')
+    plt.tight_layout()
+    plt.show()
+
+
+def plotTrainValidAccuracies(training_logger, valid_logger,signal_type='quat_acc'): #Plots training and validation accuracies on same plots against epochs, with different plots for difference seq_slices
+    train_dict = training_logger[signal_type]
+    valid_dict = valid_logger[signal_type]
+    num_slices = len(train_dict)
+    ncols = 3
+    nrows = math.ceil(num_slices / ncols)
+
+    fig, axs = plt.subplots(nrows, ncols)
+    fig.set_size_inches(18.5, 10.5)
+    axs = axs.flatten()
+
+    for i, seq_slice in enumerate(sorted(train_dict.keys())):
+        train_acc = train_dict[seq_slice]
+        valid_acc = valid_dict[seq_slice]
+
+        axs[i].plot(train_acc, label='Train')
+        axs[i].plot(valid_acc, label='Valid')
+        axs[i].set_title(signal_type+f"vs Seq Slice {seq_slice}")
+        axs[i].set_xlabel("Epoch")
+        if signal_type=='quat_acc':
+            axs[i].set_ylabel("Angular Error (deg)")
+        elif signal_type=='trans_acc':
+            axs[i].set_ylabel("Translation Error (m)")
+
+        axs[i].legend()
+
+    for j in range(i+1, len(axs)):
+        axs[j].axis('off')
+
+    plt.tight_layout()
+    plt.show()
+
+
+def plotTestAccuracy_VsSeqLen(test_logger):
+    quat_dict = test_logger['quat_acc']
+    trans_dict = test_logger['trans_acc']
+
+    seq_lens = sorted(quat_dict.keys())  # Sorted by input slice
+
+    quat_errs = [quat_dict[seq][0] for seq in seq_lens]
+    trans_errs = [trans_dict[seq][0] for seq in seq_lens]
+
+    fig, axs = plt.subplots(1,2)
+    fig.set_size_inches(18.5, 10.5)
+    axs[0].plot(seq_lens, quat_errs,color='b')
+    axs[0].set_title('Quaternion Error vs. Sequence Length')
+    axs[0].set_xlabel('Sequence Length')
+    axs[0].set_ylabel("Angular Error (deg)")
+    axs[1].plot(seq_lens, trans_errs,color='r')
+    axs[1].set_title('Translation Error vs. Sequence Length')
+    axs[1].set_xlabel('Sequence Length')
+    axs[1].set_ylabel("Translation Error (m)")
+    plt.tight_layout()
+    plt.show()
+
+
+
+
+
+
+
+
+
+
+
+

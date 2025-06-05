@@ -39,16 +39,18 @@ class ModelTrainer(nn.Module):
         self.checkpoint_savepath=checkpoint_savedir+model_name_save+'.pt' if checkpoint_savedir else None
         self.checkpoint_loadpath=checkpoint_savedir+model_name_load+'.pt' if checkpoint_savedir else None
         self.start_epoch=0
-        self.best_valid_acc=float("inf")
+        self.best_valid_acc=float(10000.0)
         
         #Load from checkpoint
         if start_from_checkpoint and os.path.isfile(self.checkpoint_loadpath):
             self.loadCheckpoint()
     
     #######Checkpointing Methods#######
-    def saveCheckpoint(self,epoch,valid_acc): #Save model to file for checkpointing
+    def saveCheckpoint(self,epoch,valid_acc,trans_acc,quat_acc): #Save model to file for checkpointing
         if self.checkpoint_savepath is None:
             return #No file name defined
+        if not os.path.exists(self.checkpoint_savedir):
+            os.makedirs(self.checkpoint_savedir)
         self.best_valid_acc=valid_acc
         torch.save({
             'epoch':epoch,
@@ -56,9 +58,24 @@ class ModelTrainer(nn.Module):
             'optimizer_state_dict':self.optimizer.state_dict(),
             'best_valid_acc':self.best_valid_acc,
             'training_logger':self.training_logger,
-            'valid_logger':self.valid_logger
+            'valid_logger':self.valid_logger,
+            'trans_acc':trans_acc,
+            'quat_acc':quat_acc
         },self.checkpoint_savepath)
-            
+
+    def loadCheckpoint(self):
+        #Loads from checkpoint if we are doing that
+        checkpoint=torch.load(self.checkpoint_loadpath)
+        self.model.load_state_dict(checkpoint['model_state_dict'])  
+        self.model.to(self.device)
+        self.optimizer.load_state_dict(checkpoint['optimizer_state_dict']) 
+        self.start_epoch=checkpoint['epoch']
+        self.best_valid_acc=checkpoint['best_valid_acc']     
+        self.training_logger=checkpoint['training_logger']   
+        self.valid_logger=checkpoint['valid_logger']
+
+        if self.verbose:
+            print(f"Loaded checkpoint from epoch {self.start_epoch}, best validation error: {self.best_valid_acc:.4f}")
 
     
     def logMetric(self,logger,metric_type,seq_slice,value):
@@ -90,17 +107,17 @@ class ModelTrainer(nn.Module):
         return quat_diff_deg,trans_norm
 
     def trainWithSeqSlices(self):
-        pbar=trange(0,self.num_epochs,leave=False,desc="Epoch")
+        pbar=trange(self.start_epoch,self.num_epochs,leave=False,desc="Epoch")
         for epoch in pbar:  #Loops for the n_epochs
 
             ##############################Training#############################
             self.model.train() #Sets model to training mode
 
             #Gets a random permutation of the sequence slices and we loop through each per epoch
-            seq_slices=list(range(self.seq_chunk,self.seq_len,self.seq_chunk))
+            seq_slices=list(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk))
             random.shuffle(seq_slices) #Randomly shuffles the sequence slices that we loop through
 
-            for seq_slice in seq_slices:
+            for seq_slice in tqdm(seq_slices,desc="Train Slice",leave=False):
                 print('Training for input slice: '+str(seq_slice))
 
                 train_quat_acc=0.0
@@ -176,7 +193,7 @@ class ModelTrainer(nn.Module):
             #######################Validation##################
             self.model.eval() #Set model to evaluation mode for this epoch
             with torch.no_grad():
-                for seq_slice in range(self.seq_chunk,self.seq_len,self.seq_chunk): #For validation we loop through the sequence slices in order
+                for seq_slice in tqdm(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk),desc="Valid Slice",leave=False): #For validation we loop through the sequence slices in order
                     print('Validating for input slice: '+str(seq_slice)+' of: '+str(self.seq_len))
                     valid_quat_acc=0.0
                     valid_trans_acc=0.0
@@ -228,8 +245,87 @@ class ModelTrainer(nn.Module):
                     self.logMetric(self.valid_logger,'quat_acc',seq_slice,valid_quat_acc)
                     self.logMetric(self.valid_logger,'trans_acc',seq_slice,valid_trans_acc)
 
-                    #Update progress bar
-                    pbar.set_postfix_str('Error: Train= %.2f (deg), %.4f (m); Val= %.2f (deg), %.4f (m)' % (train_quat_acc,train_trans_acc,valid_quat_acc,valid_trans_acc))
+                    
+            
+            #We compute the average trans and quat error across all sequences for this epoch, if error is lower (better accuracy) we save this model as a checkpoint
+            valid_trans_erors=[self.valid_logger['trans_acc'][s][-1] for s in self.valid_logger['trans_acc']] #Extracts the translation accuracies for this epoch (accuracies across all slices)
+            valid_quat_errors=[self.valid_logger['quat_acc'][s][-1] for s in self.valid_logger['quat_acc']]
+            valid_trans_error_avg=sum(valid_trans_erors) / len(valid_trans_erors)
+            valid_quat_error_avg=sum(valid_quat_errors) / len(valid_quat_errors)
+            valid_error_avg=(valid_trans_error_avg+valid_quat_error_avg)/2
+            if valid_error_avg<self.best_valid_acc:
+                self.saveCheckpoint(epoch,valid_error_avg,valid_trans_error_avg,valid_quat_error_avg)
+            
+            #Compute average training accuracies across all sequences for this epoch for the progress bar update
+            train_trans_erors=[self.training_logger['trans_acc'][s][-1] for s in self.training_logger['trans_acc']] #Extracts the translation accuracies for this epoch (accuracies across all slices)
+            train_quat_errors=[self.training_logger['quat_acc'][s][-1] for s in self.training_logger['quat_acc']]
+            train_trans_error_avg=sum(train_trans_erors) / len(train_trans_erors)
+            train_quat_error_avg=sum(train_quat_errors) / len(train_quat_errors)
+
+            #Update progress bar
+            pbar.set_postfix_str('Error: Train= %.2f (deg), %.4f (m); Val= %.2f (deg), %.4f (m)' % (train_quat_error_avg,train_trans_error_avg,valid_quat_error_avg,valid_trans_error_avg))
+
+    def modelTester(self,seq_chunk,test_loader,model,test_logger,lstm_layers,lstm_hiddensize,device,seq_len):
+        seq_chunk=int(seq_chunk)
+        seq_len=int(seq_len)
+        model.eval()
+        with torch.no_grad():
+            pbar=trange(seq_chunk,(seq_len-seq_chunk+1),seq_chunk,leave=False,desc="Sequence")
+            for seq_slice in pbar: #For validation we loop through the sequence slices in order
+                test_quat_acc=0.0
+                test_trans_acc=0.0
+                test_total=0
+                #Iterate through validation data loader
+                for data in tqdm(test_loader, desc="Testing", leave=False):
+                    us_seq=data['us_frames'][:, :seq_slice,:,:,:].to(device, non_blocking=True)
+                    pose_tensor=data['pose'][:, :seq_slice,:].to(device, non_blocking=True)
+                    force_tensor=data['force'][:, :seq_slice,:].to(device, non_blocking=True)
+                    imu_tensor=data['imu'][:, :seq_slice,:].to(device, non_blocking=True)
+                    pad_mask=data['pad_mask'][:, :seq_slice].to(device, non_blocking=True).bool().long() #(B,seq_len)
+                    plane_names=data['plane_name'] #Need this for unormalization
+
+                    signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
+                    target=pose_tensor[:,-1:,:] #Preserve sequence dimenion, (B,1,7), change this later if doing many-to-many
+
+                    #Initialize the hidden states and memory buffers with zeros
+                    hidden=torch.zeros(lstm_layers,us_seq.shape[0],lstm_hiddensize,device=device)
+                    memory=torch.zeros(lstm_layers,us_seq.shape[0],lstm_hiddensize,device=device)
+
+                    pred,_,_=model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+
+
+                    #Unormalize the translation
+                    unormalized_translation_pred=test_loader.dataset.unormalizeTranslationOnGPU(pred[:,:,4:],plane_names,device=device) 
+                    pred = torch.cat((pred[:,:,:4], unormalized_translation_pred), dim=2)
+
+                    unormalized_translation_target=test_loader.dataset.unormalizeTranslationOnGPU(target[:,:,4:],plane_names,device=device)
+                    target = torch.cat((target[:,:,:4], unormalized_translation_target), dim=2)
+
+                    quat_acc,trans_acc=self.calculateAccuracy(pred,target,avgbatch=True) #Computation on GPU
+                    test_quat_acc+=quat_acc.cpu().item()
+                    test_trans_acc+=trans_acc.cpu().item()
+                    test_total+=1
+
+                    del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
+                    del signal_seq,target,pred,hidden,memory
+
+                    #torch.cuda.empty_cache() #Release unsued GPU cache
+
+                #Compute and log validation accuracy
+                test_quat_acc=test_quat_acc/test_total
+                test_trans_acc=test_trans_acc/test_total
+                #Append validation accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
+                self.logMetric(test_logger,'quat_acc',seq_slice,test_quat_acc)
+                self.logMetric(test_logger,'trans_acc',seq_slice,test_trans_acc)
+
+                #Update progress bar
+                pbar.set_postfix_str('Test Error: %.2f (deg), %.4f (m)' % (test_quat_acc,test_trans_acc))
+        
+        return test_logger
+
+
+
+
                     
 
 
