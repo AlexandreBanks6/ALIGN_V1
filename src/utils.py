@@ -361,6 +361,31 @@ class CustomLossFun(nn.Module):
         avg_batch_loss=total_loss.mean() #Scalar (mean across all batches and sequences)
         return avg_batch_loss
     
+class LossFunCustomMSD(nn.Module):
+    def __init__(self):
+        super().__init__()
+    
+    def forward(self,pred,target):
+        #Input pred & target are dimenion (B,1,7) for many-to-one or (B,T,7) for many-to-many
+        #This loss function generalizes for both cases
+        #Extract quaternion and translation components
+        q_pred=pred[:,:,:4] #(B,T,4) where T=1 for many-to-one
+        q_target=target[:,:,:4] #(B,T,4) where T=1 for many-to-one
+
+        T_pred=pred[:,:,4:] #(B,T,4) where T=1 for many-to-one
+        T_target=target[:,:,4:] #(B,T,4) where T=1 for many-to-one
+
+        #Quaternion loss (angular difference in rad, divide by pi for normalized)
+        quat_loss=quatAngularDiffTorch(q_pred,q_target,convert_to_deg=False) #Size (B,T)
+        
+        quat_loss=torch.div(quat_loss,3.14159)  #Normalize by pi because largest angle we can get is pi
+        #For now we will try Euclidean distance, can try MSE if wanted
+        trans_diff=T_pred-T_target #T_pred and T_target are already normalized
+        trans_loss=torch.norm(trans_diff,dim=2) #Size (B,T)
+        total_loss=quat_loss+trans_loss #Size (B,T)
+        avg_batch_loss=total_loss.mean() #Scalar (mean across all batches and sequences)
+        return avg_batch_loss
+    
 
 
 #########################Results Plotting Functions#######################
