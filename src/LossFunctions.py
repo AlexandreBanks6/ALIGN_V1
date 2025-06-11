@@ -45,13 +45,13 @@ class AngleErrDistNormLoss(nn.Module):
 class ProbeNetLoss(nn.Module):
     #Loss function (includes auxiliary) L=-(1/||q_pred||)*q_pred*q_target + alpha*(1-||q_pred||^2)^2 - beta*sono_probs*diag(weight_vec)*log(aux_output)
     #Where ||.|| is the L2 norm
-    def __init__(self,alpha,beta,zeta,gamma,teacher_class_weights,quat_scale):
+    def __init__(self,alpha,beta,zeta,gamma,teacher_class_weights):
         super().__init__()
-        self.alpha=alpha #Multiplies auxiliary loss
-        self.beta=beta #Multiplies norm of rotational loss
+        self.alpha=alpha #Multiplies norm of rotational loss
+        self.beta=beta #Multiplies auxiliary loss
         self.zeta=zeta #Multiplies similarity part of rotational loss
         self.gamma=gamma #Multiplies translation loss
-        self.teacher_class_weights=teacher_class_weights
+        self.teacher_class_weights=teacher_class_weights #Vector of weights multiplying prediction probabilities
     
     def forward(self,pred,target,aux_output,teacher_output):
         '''
@@ -61,8 +61,6 @@ class ProbeNetLoss(nn.Module):
         teacher_output: class probabilities for different standard planes => used for auxiliary loss
         '''
 
-        print('aux_output.shape '+str(aux_output.shape))
-        print('teacher_output.shape '+str(teacher_output.shape))
         q_pred=pred[:,:,:4] #(B,T,4) where T=1 for many-to-one
         q_pred_normalized=F.normalize(q_pred, p=2, dim=2)
         q_target=target[:,:,:4] #(B,T,4) where T=1 for many-to-one
@@ -72,7 +70,8 @@ class ProbeNetLoss(nn.Module):
         T_target=target[:,:,4:] #(B,T,4) where T=1 for many-to-one
 
         #################Auxiliary Loss################# => This is taken directly from Droste 2020 code
-        aux_output=F.log_softmax(aux_output,-1)[...,0,:] #Passes the output through a log(softmax()) layer
+        aux_output=F.log_softmax(aux_output,-1) #Passes the output through a log(softmax()) layer => size (4,84,1,14)
+        aux_output=aux_output.view(aux_output.shape[0]*aux_output.shape[1],aux_output.shape[2],aux_output.shape[3])
         aux_loss=-1*self.beta*(self.teacher_class_weights*teacher_output*aux_output).sum(-1) #Sums along final dimenion
         aux_loss=aux_loss.mean(1).mean(0) #Takes mean along each dimension => gives a scalar
 
@@ -96,6 +95,11 @@ class ProbeNetLoss(nn.Module):
         trans_loss=self.gamma*trans_norm
 
         #Total loss
+        print('sim_loss: '+str(sim_loss))
+        print('norm_loss: '+str(norm_loss))
+        print('aux_loss: '+str(aux_loss))
+        print('trans_loss: '+str(trans_loss))
+
         loss=sim_loss+norm_loss+aux_loss+trans_loss
 
         return loss

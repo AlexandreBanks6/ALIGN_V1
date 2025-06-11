@@ -154,6 +154,7 @@ class ALIGNLSTM(nn.Module):
         self.modalities=modalities
         self.many_to_one=many_to_one
         self.lstm_hiddensize=lstm_hiddensize
+        self.lstm_layers=lstm_layers
         self.network_outputsize=network_outputsize
 
         #Defines the feature extractor
@@ -277,6 +278,7 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
                  sono_loss=True
                  ):
         super().__init__()
+
         self.rnn_hidden_size = rnn_hidden_size
         self.rnn_layers = rnn_layers
         self.rnn_bias = rnn_bias
@@ -453,8 +455,8 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
         # ...
         # x = x.view(*x_size[:2], -1, *x_size[3:])
 
-        rot_seq_input = not torch.isnan(rot_seq.flatten()[0])
 
+        rot_seq_input = not torch.isnan(rot_seq.flatten()[0])
         if self.baseline:
             rot_seq_pred, dist_seq_pred, rot_seq_est = None, None, None
             # if not rot_seq_input:
@@ -481,6 +483,7 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
                     [self.quat_sf, 0, 0, 0], dtype=torch.float32)
                 rot_seq_est = rot_est.repeat(*x.shape[:2], 1).to(x.device)
             return rot_seq_pred, dist_seq_pred, rot_seq_est
+        
 
         im_feat_seq = []
         # dist_seq_pred = [] if self.pred_dist else None
@@ -621,6 +624,7 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
 
         # rot_seq_pred += rot_seq
         rot_seq_pred += self.no_pose.expand((*x.shape[:2], -1)).contiguous()
+        print('dist_seq_pred final shape: '+str(dist_seq_pred.shape))
 
         return rot_seq_pred, dist_seq_pred, rot_seq_est
     

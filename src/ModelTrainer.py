@@ -16,7 +16,7 @@ from sononet import SonoNet
 
 class ModelTrainer(nn.Module):
     def __init__(self,model,loss_fun,train_loader,valid_loader,optimizer,num_epochs,device,
-                 lstm_layers,lstm_hiddensize,seq_len,seq_chunk,verbose=False,
+                 seq_len,seq_chunk,verbose=False,
                  checkpoint_savedir='models//',model_name_save='model',model_name_load='model',start_from_checkpoint=False,
                  model_type='ALIGN'):
         super(ModelTrainer,self).__init__()
@@ -27,20 +27,12 @@ class ModelTrainer(nn.Module):
         self.optimizer=optimizer
         self.num_epochs=num_epochs
         self.device=device
-        self.lstm_layers=lstm_layers
-        self.lstm_hiddensize=lstm_hiddensize
         self.seq_len=seq_len
         self.seq_chunk=seq_chunk
 
         self.training_logger={'loss':{},'quat_acc':{},'trans_acc':{}} #We log as follows: metric type -> seq_slice -> epochs (where each element in metric type list for given seq_slice represents an epoch)
         self.valid_logger={'loss':{},'quat_acc':{},'trans_acc':{}} 
         self.verbose=verbose
-
-        #####Handles different models
-        self.model_type=model_type
-        if self.model_type=='PROBENET':
-            #We need to load in SONONET for the auxiliary loss
-            self.teacher_model=SonoNet('SN64') #This predicts the class probabilities of different standard planes and we use for auxiliary loss
         
 
         #Values for checkpointing
@@ -48,9 +40,23 @@ class ModelTrainer(nn.Module):
         self.model_name_save=model_name_save
         self.model_name_load=model_name_load
         self.checkpoint_savepath=checkpoint_savedir+model_name_save+'.pt' if checkpoint_savedir else None
+        #Create a different savepath if this exists
+        num_val=0
+        while os.path.exists(self.checkpoint_savepath):
+            self.checkpoint_savepath=checkpoint_savedir+model_name_save+'_'+str(num_val)+'.pt' if checkpoint_savedir else None
+            num_val+=1
+            
         self.checkpoint_loadpath=checkpoint_savedir+model_name_load+'.pt' if checkpoint_savedir else None
         self.start_epoch=0
         self.best_valid_acc=float(10000.0)
+
+        #####Handles different models
+        self.model_type=model_type
+        if self.model_type=='PROBENET':
+            #We need to load in SONONET for the auxiliary loss
+            self.teacher_model=SonoNet('SN64') #This predicts the class probabilities of different standard planes and we use for auxiliary loss
+            self.teacher_model.to(self.device)
+            self.teacher_model.eval() #Sets it in evaluation mode
 
         #Logger save path (saved at end of training)
         logger_save_dir='logs//'+model_name_save+'//'
@@ -154,29 +160,28 @@ class ModelTrainer(nn.Module):
                     
                     signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
                     target=pose_tensor[:,-1:,:]
+
                     
 
-                    hidden=torch.zeros(self.lstm_layers,us_seq.shape[0],self.lstm_hiddensize,device=self.device)
-                    memory=torch.zeros(self.lstm_layers,us_seq.shape[0],self.lstm_hiddensize,device=self.device)
-
                     if self.model_type=='ALIGN':
+                        hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
+                        memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
                         pred,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                         loss=self.loss_fun(pred,target)
                     elif self.model_type=='PROBENET':
                         pose_seq=signal_seq[:,:,:7]
                         pred_seq,aux_output,_=self.model(us_seq,pose_seq,pose_seq) #Output is the predicted sequence and the auxiliary output
                         pred=pred_seq[:,-1:,:]
-                        with torch.no_grad: #Computes the output of sononet to find auxiliary loss
+                        with torch.no_grad(): #Computes the output of sononet to find auxiliary loss
                             img_dim=self.train_loader.dataset.us_framesize #Dimensions of input frames
                             frame_seq=us_seq.view(-1,img_dim[0]*img_dim[1])
                             #frame_seq = 255. * (frame_seq - frame_seq.mean(1, keepdim=True))/frame_seq.std(1, keepdim=True)
                             frame_seq=255.*frame_seq #For now we unormalize by multiplying by 255, line above is what was in Droste 
-                            frame_seq = frame_seq.view(-1, 1, 224, 288)
-                            print('frame_seq.shape '+str(frame_seq.shape))
+                            frame_seq = frame_seq.view(-1, 1, img_dim[0], img_dim[1])
                             # teacher_output = self.teacher(frame_seq_)[0]
                             teacher_output = []
                             for frame in frame_seq.unbind(0): #Loops for all frames in batch*sequences
-                                this_output = self.teacher(frame.unsqueeze(0))[0] #Makes predictions and gets the feature output
+                                this_output = self.teacher_model(frame.unsqueeze(0))[0] #Makes predictions and gets the feature output
                                 teacher_output.append(this_output)
                             teacher_output = torch.cat(teacher_output, dim=0)
                             teacher_output = F.softmax(teacher_output, dim=1) #Passes through softmax
@@ -217,8 +222,12 @@ class ModelTrainer(nn.Module):
                     train_quat_acc+=quat_acc.cpu().item() #Places accuracy on CPU => item is only valid when it is avgbatch=True above
                     train_trans_acc+=trans_acc.cpu().item()
                     train_total+=1
-                    del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
-                    del signal_seq,target,pred,hidden,memory
+                    if self.model_type=='ALIGN':
+                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
+                        del signal_seq,target,pred,hidden,memory
+                    elif self.model_type=='PROBENET':
+                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
+                        del signal_seq,target,pred,aux_output,teacher_output,frame_seq 
                     #releases unused gpu cache
                     #torch.cuda.empty_cache()
 
@@ -250,35 +259,32 @@ class ModelTrainer(nn.Module):
                         signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
                         target=pose_tensor[:,-1:,:] #Preserve sequence dimenion, (B,1,7), change this later if doing many-to-many
 
-                        #Initialize the hidden states and memory buffers with zeros
-                        hidden=torch.zeros(self.lstm_layers,us_seq.shape[0],self.lstm_hiddensize,device=self.device)
-                        memory=torch.zeros(self.lstm_layers,us_seq.shape[0],self.lstm_hiddensize,device=self.device)
-
                         if self.model_type=='ALIGN':
+                            hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
+                            memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
                             pred,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                             loss=self.loss_fun(pred,target)
                         elif self.model_type=='PROBENET':
                             pose_seq=signal_seq[:,:,:7]
                             pred_seq,aux_output,_=self.model(us_seq,pose_seq,pose_seq) #Output is the predicted sequence and the auxiliary output
                             pred=pred_seq[:,-1:,:]
-                            with torch.no_grad: #Computes the output of sononet to find auxiliary loss
+                            with torch.no_grad(): #Computes the output of sononet to find auxiliary loss
                                 img_dim=self.train_loader.dataset.us_framesize #Dimensions of input frames
                                 frame_seq=us_seq.view(-1,img_dim[0]*img_dim[1])
                                 #frame_seq = 255. * (frame_seq - frame_seq.mean(1, keepdim=True))/frame_seq.std(1, keepdim=True)
                                 frame_seq=255.*frame_seq #For now we unormalize by multiplying by 255, line above is what was in Droste 
-                                frame_seq = frame_seq.view(-1, 1, 224, 288)
-                                print('frame_seq.shape '+str(frame_seq.shape))
+                                frame_seq = frame_seq.view(-1, 1, img_dim[0], img_dim[1])
                                 # teacher_output = self.teacher(frame_seq_)[0]
                                 teacher_output = []
                                 for frame in frame_seq.unbind(0): #Loops for all frames in batch*sequences
-                                    this_output = self.teacher(frame.unsqueeze(0))[0] #Makes predictions and gets the feature output
+                                    this_output = self.teacher_model(frame.unsqueeze(0))[0] #Makes predictions and gets the feature output
                                     teacher_output.append(this_output)
                                 teacher_output = torch.cat(teacher_output, dim=0)
                                 teacher_output = F.softmax(teacher_output, dim=1) #Passes through softmax
                                 # teacher_preds += teacher_output.sum(0).cpu()
                                 teacher_output = teacher_output.view(
                                     *frame_seq.shape[:2], -1)
-                            
+
                             loss=self.loss_fun(pred,target,aux_output,teacher_output)
 
                         #Log validation loss per epoch per sequence slice and calculate training accuracy
@@ -296,8 +302,12 @@ class ModelTrainer(nn.Module):
                         valid_trans_acc+=trans_acc.cpu().item()
                         valid_total+=1
 
-                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
-                        del signal_seq,target,pred,hidden,memory
+                        if self.model_type=='ALIGN':
+                            del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
+                            del signal_seq,target,pred,hidden,memory
+                        elif self.model_type=='PROBENET':
+                            del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
+                            del signal_seq,target,pred,aux_output,teacher_output,frame_seq 
 
                         #torch.cuda.empty_cache() #Release unsued GPU cache
 
@@ -335,7 +345,7 @@ class ModelTrainer(nn.Module):
         with open(self.valid_logger_save_path,"w") as f:
             json.dump(self.valid_logger,f)
 
-    def modelTester(self,seq_chunk,test_loader,model,test_logger,lstm_layers,lstm_hiddensize,device,seq_len):
+    def modelTester(self,seq_chunk,test_loader,model,test_logger,device,seq_len,model_type):
         seq_chunk=int(seq_chunk)
         seq_len=int(seq_len)
         model.eval()
@@ -358,12 +368,13 @@ class ModelTrainer(nn.Module):
                     target=pose_tensor[:,-1:,:] #Preserve sequence dimenion, (B,1,7), change this later if doing many-to-many
 
                     #Initialize the hidden states and memory buffers with zeros
-                    hidden=torch.zeros(lstm_layers,us_seq.shape[0],lstm_hiddensize,device=device)
-                    memory=torch.zeros(lstm_layers,us_seq.shape[0],lstm_hiddensize,device=device)
+                    
 
-                    if self.model_type=='ALIGN':
+                    if model_type=='ALIGN':
+                        hidden=torch.zeros(model.lstm_layers,us_seq.shape[0],model.lstm_hiddensize,device=device)
+                        memory=torch.zeros(model.lstm_layers,us_seq.shape[0],model.lstm_hiddensize,device=device)
                         pred,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
-                    elif self.model_type=='PROBENET':
+                    elif model_type=='PROBENET':
                         pose_seq=signal_seq[:,:,:7]
                         pred_seq,aux_output,_=self.model(us_seq,pose_seq,pose_seq) #Output is the predicted sequence and the auxiliary output
                         pred=pred_seq[:,-1:,:]
@@ -387,8 +398,12 @@ class ModelTrainer(nn.Module):
                     test_trans_acc+=trans_acc
                     test_total+=1                    
 
-                    del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
-                    del signal_seq,target,pred,hidden,memory
+                    if model_type=='ALIGN':
+                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
+                        del signal_seq,target,pred,hidden,memory
+                    elif model_type=='PROBENET':
+                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
+                        del signal_seq,target,pred,aux_output,teacher_output,frame_seq 
 
                     #torch.cuda.empty_cache() #Release unsued GPU cache
 

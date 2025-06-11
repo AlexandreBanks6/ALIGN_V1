@@ -10,7 +10,7 @@ from pyquaternion import Quaternion
 import numpy as np
 import torch
 
-import pulsepytools.pulsedata.data as pdata
+#import pulsepytools.pulsedata.data as pdata
 
 
 def plot_predictions():
@@ -36,64 +36,64 @@ def draw_axis_simple(img, quat):
     return img
 
 
-def visualize_guidance(
-        scan, segment, rot_seq_pred, rot_seq_frames, destination,
-        codec="XVID", overwrite=False, filename_suffix=None,
-        median=False, anonymise=None, rm_date=True, rm_clipboard=True,):
+# def visualize_guidance(
+#         scan, segment, rot_seq_pred, rot_seq_frames, destination,
+#         codec="XVID", overwrite=False, filename_suffix=None,
+#         median=False, anonymise=None, rm_date=True, rm_clipboard=True,):
 
-    if anonymise is not None:
-        rm_date, rm_clipboard = anonymise, anonymise
+#     if anonymise is not None:
+#         rm_date, rm_clipboard = anonymise, anonymise
 
-    xio = pdata.XIO(scan)
-    gaze = pdata.NewGaze(scan)
+#     xio = pdata.XIO(scan)
+#     gaze = pdata.NewGaze(scan)
 
-    destination.mkdir(exist_ok=True)
-    file_name = 'guidance_video_{}_{:06d}-{:06d}'.format(
-        xio.scan.scan_id, *segment)
-    if filename_suffix is not None:
-        file_name += f'_{filename_suffix}'
-    video_file = destination / (file_name + '.avi')
-    if video_file.exists() and not overwrite:
-        print('Video file exists. Exiting.')
-        return False
-    fourcc = cv2.VideoWriter_fourcc(*codec)
+#     destination.mkdir(exist_ok=True)
+#     file_name = 'guidance_video_{}_{:06d}-{:06d}'.format(
+#         xio.scan.scan_id, *segment)
+#     if filename_suffix is not None:
+#         file_name += f'_{filename_suffix}'
+#     video_file = destination / (file_name + '.avi')
+#     if video_file.exists() and not overwrite:
+#         print('Video file exists. Exiting.')
+#         return False
+#     fourcc = cv2.VideoWriter_fourcc(*codec)
 
-    vid = None
-    for frame_nr in range(segment[0], segment[1] + 1):
+#     vid = None
+#     for frame_nr in range(segment[0], segment[1] + 1):
 
-        frame = scan.get_frame(
-            frame_nr, rm_date=rm_date, rm_clipboard=rm_clipboard)
+#         frame = scan.get_frame(
+#             frame_nr, rm_date=rm_date, rm_clipboard=rm_clipboard)
 
-        if gaze is not None and frame_nr in gaze.gaze_data:
+#         if gaze is not None and frame_nr in gaze.gaze_data:
 
-            gaze_points = [p[1] for p in gaze.gaze_data[frame_nr]]
-            # if median and gaze_points:
-            #     gaze_points = [geometric_median(gaze_points)]
+#             gaze_points = [p[1] for p in gaze.gaze_data[frame_nr]]
+#             # if median and gaze_points:
+#             #     gaze_points = [geometric_median(gaze_points)]
 
-            for coords in gaze_points:
-                coords = [int(round(c)) for c in coords]
-                alpha = .1
-                overlay = frame.copy()
-                overlay = cv2.circle(
-                    overlay, tuple(coords), 34, (100, 255, 100), -1)
-                frame = cv2.addWeighted(overlay, alpha, frame, 1 - alpha, 0)
-                frame = cv2.circle(
-                    frame, tuple(coords), 10, (200, 255, 200), -1)
+#             for coords in gaze_points:
+#                 coords = [int(round(c)) for c in coords]
+#                 alpha = .1
+#                 overlay = frame.copy()
+#                 overlay = cv2.circle(
+#                     overlay, tuple(coords), 34, (100, 255, 100), -1)
+#                 frame = cv2.addWeighted(overlay, alpha, frame, 1 - alpha, 0)
+#                 frame = cv2.circle(
+#                     frame, tuple(coords), 10, (200, 255, 200), -1)
 
-        if xio is not None \
-                and frame_nr in xio.quaternions:
-            q = xio.quaternions[frame_nr]
-            frame = draw_axis_simple(frame, q)
+#         if xio is not None \
+#                 and frame_nr in xio.quaternions:
+#             q = xio.quaternions[frame_nr]
+#             frame = draw_axis_simple(frame, q)
 
-        if vid is None:
-            size = frame.shape[1], frame.shape[0]
-            vid = cv2.VideoWriter(
-                str(video_file), fourcc,
-                30., size, True)
+#         if vid is None:
+#             size = frame.shape[1], frame.shape[0]
+#             vid = cv2.VideoWriter(
+#                 str(video_file), fourcc,
+#                 30., size, True)
 
-        vid.write(frame)
-    vid.release()
-    return True
+#         vid.write(frame)
+#     vid.release()
+#     return True
 
 
 def get_kwargs_names(func):
