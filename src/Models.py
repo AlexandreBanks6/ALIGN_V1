@@ -624,7 +624,6 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
 
         # rot_seq_pred += rot_seq
         rot_seq_pred += self.no_pose.expand((*x.shape[:2], -1)).contiguous()
-        print('dist_seq_pred final shape: '+str(dist_seq_pred.shape))
 
         return rot_seq_pred, dist_seq_pred, rot_seq_est
     
