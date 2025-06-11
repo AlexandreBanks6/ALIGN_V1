@@ -1,1 +1,3 @@
 src/usframes_cache/
+src/probenet_models/mobilenetv2.pytorch
+src/SOTAMethods/Droste2020/models/mobilenetv2.pytorch
