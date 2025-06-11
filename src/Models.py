@@ -2,6 +2,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.nn.utils.rnn as rnn_utils
+from torch.nn.parameter import Parameter
 
 #########Imports for ProbeNet from Droste paper
 from probenet_utils import utils
