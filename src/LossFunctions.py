@@ -69,9 +69,23 @@ class ProbeNetLoss(nn.Module):
         T_pred=pred[:,:,4:] #(B,T,4) where T=1 for many-to-one
         T_target=target[:,:,4:] #(B,T,4) where T=1 for many-to-one
 
+        teacher_output=torch.clamp(teacher_output,min=1.0e-8,max=1.0) #Clamps teacher output to ensure probabilities are within reasonable range
+
+        print("q_pred", q_pred)
+        print("q_target", q_target)
+        print("q_pred_normalized", q_pred_normalized)
+        print("T_pred", T_pred)
+        print("T_target", T_target)
+        print("teacher_output", teacher_output)
+        print("aux_output", aux_output)
+        print("teacher_class_weights", self.teacher_class_weights)
+
         #################Auxiliary Loss################# => This is taken directly from Droste 2020 code
         aux_output=F.log_softmax(aux_output,-1) #Passes the output through a log(softmax()) layer => size (4,84,1,14)
+        aux_output=torch.clamp(aux_output,-100.0,100.0) #Clamp softmax output to ensure numbers aren't too large
+        print("aux_output 2", aux_output)
         aux_output=aux_output.view(aux_output.shape[0]*aux_output.shape[1],aux_output.shape[2],aux_output.shape[3])
+        print("aux_output 3", aux_output)
         aux_loss=-1*self.beta*(self.teacher_class_weights*teacher_output*aux_output).sum(-1) #Sums along final dimenion
         aux_loss=aux_loss.mean(1).mean(0) #Takes mean along each dimension => gives a scalar
 
@@ -80,6 +94,7 @@ class ProbeNetLoss(nn.Module):
         #Remember cos(theta)=pred dot target/||pred||*||target||
         #Remember that target has already been normalized, we enforce that pred has also been normalized above
         cos_sim=(q_pred_normalized*q_target).sum(dim=2) #Dot product along final dimenion => gives (B,T)
+        cos_sim=torch.clamp(cos_sim,-1,1) #Ensures all values are between -1 and 1
         cos_sim=cos_sim.mean() #Mean across all batches and sequences
         sim_loss=self.zeta*(1-cos_sim)
 
