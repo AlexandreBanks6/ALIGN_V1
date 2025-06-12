@@ -746,7 +746,8 @@ class ALIGNDataset(Dataset):
                 'pose_mask': pose_mask,
                 'force_mask': force_mask,
                 'imu_mask': imu_mask,
-                'plane_name': plane_name
+                'plane_name': plane_name,
+                'participant_name':participant_name
                 }
 
 

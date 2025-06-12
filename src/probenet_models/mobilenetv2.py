@@ -142,10 +142,9 @@ class MobileNetV2(nn.Module):
         self._initialize_weights(self)
 
         if self.pretrain:
-            weights = torch.load(list(Path(
-                '~/dphil/Probe_Guidance/probe_guidance/models/'
-                'mobilenetv2.pytorch/pretrained/').expanduser().glob(
-                f'mobilenetv2_{self.width_mult:.1f}*.pth'))[0])
+            mobile_net_pretrained_path=Path(
+                'probenet_models\\mobilenetv2.pytorch\\pretrained\\').expanduser().glob(f'mobilenetv2_{self.width_mult:.1f}*.pth')
+            weights = torch.load(list(mobile_net_pretrained_path)[0])
             keys = list(weights.keys())
             for key in keys:
                 if 'features.0.0' in key or key[:6] in ('conv.0', 'conv.1'):

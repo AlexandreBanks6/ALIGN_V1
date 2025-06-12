@@ -12,6 +12,68 @@ from probenet_models.cgru import ConvGRU
 
 
 
+############Helper Function to Handle Input Sequences to RNN's################
+def flipAndPack(input_vec,pad_mask,flip_dim=1,hidden_in=None,mem_in=None):
+    '''
+    description: Takes input_vec that may have zero-padding at the start of the sequence. Flips the sequence so padding is at end. Then pack's for RNN.
+    
+    inputs:
+    input_vec: vector that we want to flip and pack (B,seq_len,...)
+    pad_mask: mask where false are padded regions, true is values we want
+    flip_dim: Dimenion that we want to flip about (it would be the seq_len that we want to flip about, typically dim 1) 
+    hidden_in, mem_in: If we are using LSTM, flip the hidden and mem as well
+
+    outputs:
+    packed: packed sequences for RNN
+    sort_idx: the endexes sorted based on the lengths in descending order, used to unsort
+    '''
+
+    #We do this by flipping the sequences so padding is at end, then using packing to pass variable sized sequences, then unflipping the output
+    lengths=pad_mask.sum(dim=1) #Get length of valid region of each sequence (B,)
+    #Sort the input vec in descending order from longest (least padding) to shortest (most padding)
+    lengths,sort_idx=torch.sort(lengths,descending=True)
+    sort_idx=sort_idx.clone()
+    input_vec=input_vec[sort_idx,:,:]
+    if hidden_in is not None:
+        hidden_in=hidden_in[:,sort_idx,:]
+    if mem_in is not None:
+        mem_in=mem_in[:,sort_idx,:]
+    lengths_forpad=lengths.clone().cpu()
+    input_vec=torch.flip(input_vec,dims=[flip_dim]) #Flips about sequence dimension so that padding is at end as pack_padded_sequence expects
+    packed=rnn_utils.pack_padded_sequence(input_vec,lengths_forpad,batch_first=True,enforce_sorted=True)
+
+    return packed,sort_idx,hidden_in,mem_in
+
+def unpackAndUnflip(output_packed,seq_len,sort_idx,flip_dim=1,hidden_out=None,mem_out=None):
+    '''
+    Description: Takes output of RNN that received packed input. Pads the packed output, sorts it back in original order
+    along sequence dimension. And unflips so that padding is at start.
+
+    inputs:
+    output_packed: Output of RNN (B,seq_len,...)
+    seq_len: length of each sequence passed into the model
+    sort_idx: From packing, how we sort in descending order
+    flip_dim: Unflipping about this dimension. Typically flip_dim=1 for seq_len dimension
+
+    outputs:
+    output: Unpacked (padded) and unflipped sequence
+    
+    '''
+    output_unpacked,_=rnn_utils.pad_packed_sequence(output_packed,batch_first=True,padding_value=0.0,total_length=seq_len)
+    _,unsort_idx=torch.sort(sort_idx) #Sorts the indexes back in ascending order
+    unsort_idx=unsort_idx.clone()
+    output_unpacked=output_unpacked[unsort_idx,:,:]
+    if hidden_out is not None:
+        hidden_out=hidden_out[:,unsort_idx,:]
+    if mem_out is not None:
+        mem_out=mem_out[:,unsort_idx,:]
+    output=torch.flip(output_unpacked,dims=[flip_dim])
+
+    return output,hidden_out,mem_out
+
+
+
+
 #############Res Block############
 class ResBlock(nn.Module):
     def __init__(self, channels,kernel_size):
@@ -201,29 +263,13 @@ class ALIGNLSTM(nn.Module):
 
         if pad_mask is not None: #We are handling variable sized sequences
             #We do this by flipping the sequences so padding is at end, then using packing to pass variable sized sequences, then unflipping the output
-            lengths=pad_mask.sum(dim=1) #Get length of valid region of each sequence (B,)
-            #Sort the input vec in descending order from longest (least padding) to shortest (most padding)
-            lengths,sort_idx=torch.sort(lengths,descending=True)
-            sort_idx=sort_idx.clone()
-            input_vec=input_vec[sort_idx,:,:]
-            hidden_in=hidden_in[:,sort_idx,:]
-            mem_in=mem_in[:,sort_idx,:]
-            lengths_forpad=lengths.clone().cpu()
-            input_vec=torch.flip(input_vec,dims=[1]) #Flips about sequence dimension so that padding is at end as pack_padded_sequence expects
-            packed=rnn_utils.pack_padded_sequence(input_vec,lengths_forpad,batch_first=True,enforce_sorted=True)
+            packed,sort_idx,hidden_in,mem_in=flipAndPack(input_vec,pad_mask,flip_dim=1,hidden_in=hidden_in,mem_in=mem_in)
 
             output_packed,(hidden_out,mem_out)=self.lstm(packed,(hidden_in,mem_in))
 
-            output_unpacked,_=rnn_utils.pad_packed_sequence(output_packed,batch_first=True,padding_value=0.0,total_length=seq_len)
-            _,unsort_idx=torch.sort(sort_idx) #Sorts the indexes back in ascending order
-            unsort_idx=unsort_idx.clone()
-            output_unpacked=output_unpacked[unsort_idx,:,:]
-            hidden_out=hidden_out[:,unsort_idx,:]
-            mem_out=mem_out[:,unsort_idx,:]
+            output,hidden_out,mem_out=unpackAndUnflip(output_packed,seq_len,sort_idx,flip_dim=1,hidden_out=hidden_out,mem_out=mem_out)
 
-
-
-            output=torch.flip(output_unpacked,dims=[1])
+            
         
         else:
 
@@ -371,7 +417,8 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
             #     bias=rnn_bias, batch_first=True)
             self.rot_rnn = ConvGRU(
                 rnn_input_channels, [rnn_hidden_size] * rot_rnn_layers,
-                norm_momentum=bn_momentum, bias=rnn_bias)
+                norm_momentum=bn_momentum, bias=rnn_bias) #!!!!!!Need to do flip & pack before this one!!!!!!!!!
+            
             self.rot_h0 = Parameter(
                 torch.zeros(rot_rnn_layers, 1, rnn_hidden_size, 1, 1).normal_(std=0.01),
                 requires_grad=True)
@@ -449,12 +496,10 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
 
             return torch.cat(output, dim=1)
 
-    def forward(self, x, q_seq, rot_seq):
-        # x_size = x.size()
-        # x = x.view(x_size[0] * x_size[1], *x_size[2:])
-        # ...
-        # x = x.view(*x_size[:2], -1, *x_size[3:])
-
+    def forward(self, x, q_seq, rot_seq,pad_mask=None,seq_len=None):
+        #print('x.shape'+str(x.shape))
+        #pad_mask tells the model when we padded the input sequences (front padding don't forget)
+        #x is shape (B,seq_len,1,H,W)
 
         rot_seq_input = not torch.isnan(rot_seq.flatten()[0])
         if self.baseline:
@@ -488,26 +533,66 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
         im_feat_seq = []
         # dist_seq_pred = [] if self.pred_dist else None
         dist_seq_pred = []
-        for t, img in enumerate(torch.unbind(x, dim=1)):
-            im_feat = self.cnn(img)
+        for t, img in enumerate(torch.unbind(x, dim=1)): #Loops for each sequence across all batches (not sure why they do it this way, but original Droste code)
+            
+            #####Handle cases when we haze all zeros in input images (the instances in the pad_mask which are zero because of front padding)
+            valid_mask=pad_mask[:,t] #Gets the pad mask for this sequence
+
+            #If all the values in the pad mask are zero, we continue
+            if not valid_mask.any():
+                #We just append zeros to the im_feat_seq and the dist_seq_pred
+                if self.pretrain == 3:
+                    dist_seq_pred.append(torch.zeros(x.size(0), self.cnn.out_channels, device=x.device))
+                elif self.pretrain == 4 or (self.pred_dist and self.sono_loss):
+                    dist_seq_pred.append(torch.zeros(x.size(0), 1, 14, device=x.device))
+                elif self.pred_dist:
+                    dist_seq_pred.append(torch.zeros(x.size(0), device=x.device))
+
+                if not rot_seq_input and not self.est_rot:
+                    continue
+                
+                im_feat_seq.append(torch.zeros(x.size(0), self.pre_rnn[0].out_features, device=x.device))
+
+                continue
+
+                
+            img_valid=img[valid_mask] #Only get the valid images in this batch for this sequence
+            #img is shape (B,1,H,W)
+            im_feat = self.cnn(img_valid) #im_feat is shape (B,640,6,6)
+
             # im_feat = self.cnn(img.expand(-1, 3, -1, -1))
-            im_feat = self.post_cnn(im_feat)
-            im_feat = im_feat.view(im_feat.size(0), -1)
+            im_feat = self.post_cnn(im_feat) #im_feat is shape (B,1920,1,1)
+            im_feat = im_feat.view(im_feat.size(0), -1) #im_feat is shape (B,1920)
+
+            #Create a feature vector of size (B,features) with zeros for the batches for this image that were invalid
+            feat_out=torch.zeros(x.size(0),im_feat.size(-1),device=x.device) #Creates a feature vector pre-populated with zeros
+            feat_out[valid_mask]=im_feat #The valid images we fill with im_feat
 
             if self.pretrain == 3:
-                dist_seq_pred.append(im_feat[:, :self.cnn.out_channels])
-            elif self.pretrain == 4 or (self.pred_dist and self.sono_loss):
-                dist_seq_pred.append(self.sp_classifier(
-                    im_feat[:, :self.cnn.out_channels]).unsqueeze(1))
+                dist_seq_pred.append(feat_out[:, :self.cnn.out_channels])
+            elif self.pretrain == 4 or (self.pred_dist and self.sono_loss): #This is the statement we typically enter
+                classifier_result=self.sp_classifier(
+                    im_feat[:, :self.cnn.out_channels]).unsqueeze(1)
+                #Put the result into a tensor the same size as the input image tensor, with zeros for padded values in the sequence
+                classifier_output_shape=(x.size(0),)+classifier_result.shape[1:]
+                full_classifier=torch.zeros(classifier_output_shape,device=x.device)
+                full_classifier[valid_mask]=classifier_result
+                dist_seq_pred.append(full_classifier)
+
             elif self.pred_dist:
-                dist_seq_pred.append(self.dist_linear(
-                    im_feat[:, :self.cnn.out_channels])[:, 0])
+                linear_out=self.dist_linear(
+                    im_feat[:, :self.cnn.out_channels])[:, 0]
+                linear_out_shape=(x.size(0),)+linear_out.shape[1:]
+                full_linear=torch.zeros(linear_out_shape,device=x.device)
+                full_linear[valid_mask]=linear_out
+                dist_seq_pred.append(full_linear)
 
             if not rot_seq_input and not self.est_rot:
                 continue
 
-            im_feat = self.pre_rnn(im_feat)
-            im_feat_seq.append(im_feat)
+            im_feat_prernn = self.pre_rnn(feat_out)
+
+            im_feat_seq.append(im_feat_prernn)
 
         if self.pretrain == 3:
             pair_features = []
@@ -532,19 +617,39 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
         if not rot_seq_input and not self.est_rot:
             return None, dist_seq_pred, None
 
-        im_feat_seq = torch.stack(im_feat_seq, dim=1)
+        im_feat_seq = torch.stack(im_feat_seq, dim=1) #(B,seq_len,num_features)
+        
 
         rot_seq_est = None
         if self.est_rot:
-
+            
+            #print("rot_h0.shape"+str(self.rot_h0.shape)) #(1,1,num_features,1,1)
             rot_h0_batch = self.rot_h0.expand(
-                (-1, x.size(0), -1, -1, -1)).contiguous()
+                (-1, x.size(0), -1, -1, -1)).contiguous() #(1,B,num_features,1,1)
+            
+            #print("rot_h0_batch.shape"+str(rot_h0_batch.shape))
 
-            rot_seq_est = torch.flip(
-                self.rot_rnn(
-                    torch.flip(im_feat_seq.unsqueeze(3).unsqueeze(4), [1]),
-                    rot_h0_batch)[0],
-                [1])[..., 0, 0]
+            new_im_feat_seq=im_feat_seq.unsqueeze(3).unsqueeze(4)
+            #print("new_im_feat_seq.shape"+str(new_im_feat_seq.shape)) #(B,seq_len,num_features,1,1)
+
+            flip_im_feat_seq=torch.flip(new_im_feat_seq, [1]) #(B,seq_len,num_features,1,1)
+            #print("flip_im_feat_seq.shape"+str(flip_im_feat_seq.shape))
+            #print('flip_im_feat_seq: '+str(flip_im_feat_seq))
+
+            #We flip the sequence and then pack (remove padding)
+            #packed_im_feat,sort_idx,_,_=flipAndPack(new_im_feat_seq,pad_mask,flip_dim=1) => Leave this out, it seems that packing doesn't work
+
+            rnn_result=self.rot_rnn(
+                    flip_im_feat_seq,
+                    rot_h0_batch)[0] #(B,seq_len,num_features,1,1)
+            
+            #rnn_result,_,_=unpackAndUnflip(rnn_result_packed,seq_len,sort_idx,flip_dim=1)
+            
+            #print("rnn_result.shape"+str(rnn_result.shape))
+
+
+            rot_seq_est = torch.flip(rnn_result,[1])[..., 0, 0] #(B,seq_len,num_features)
+            #print("rnn_resurot_seq_estlt.shape"+str(rot_seq_est.shape))
 
             rot_seq_est = torch.stack(
                 [self.post_rot_rnn(rot_est)
@@ -602,20 +707,23 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
                 else:
                     raise ValueError(f"Unknown est_rot {self.est_rot}.")
 
-        rot_seq[:, :, 1:4] *= 1e3 ##########Scale only rotation part#############
+        #rot_seq[:, :, 1:4] *= 1e3 ##########Scale only rotation part#############
 
+        #print("im_feat_seq"+str(im_feat_seq))
+        #print("rot_seq"+str(rot_seq))
         im_feat_seq = torch.cat(
             (im_feat_seq, rot_seq), dim=2)
         if self.input_q_seq:
             im_feat_seq = torch.cat(
                 (im_feat_seq, q_seq), dim=2)
+        
+        im_feat_seq_input=im_feat_seq.unsqueeze(3).unsqueeze(4)
 
-        # h0_batch = self.h0.expand((-1, x.size(0), -1)).contiguous()
-        # im_feat_seq, _ = self.rnn(im_feat_seq, h0_batch)
+        #im_feat_seq_forrnn,sort_idx,_,_=flipAndPack(im_feat_seq_input,pad_mask,flip_dim=1) #Handles zero padding at front of sequences => Leave out for now, doesn't seem to handle packing
+        im_feat_seq, _ = self.rnn(im_feat_seq_input)
+        #print("im_feat_seq rnn"+str(im_feat_seq))
+        #im_feat_seq,_,_=unpackAndUnflip(im_feat_seq_packed,seq_len,sort_idx,flip_dim=1) #Unpacks and re-pads
 
-        # h0_batch = self.h0.expand((-1, x.size(0), -1, -1, -1)).contiguous()
-        im_feat_seq, _ = self.rnn(
-            im_feat_seq.unsqueeze(3).unsqueeze(4))
         im_feat_seq = im_feat_seq[..., 0, 0]
 
         rot_seq_pred = torch.stack(
@@ -623,8 +731,9 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
              for im_feat in torch.unbind(im_feat_seq, dim=1)], dim=1)
 
         # rot_seq_pred += rot_seq
-        rot_seq_pred += self.no_pose.expand((*x.shape[:2], -1)).contiguous()
-
+        #rot_seq_pred += self.no_pose.expand((*x.shape[:2], -1)).contiguous() #=>Don't actually need this 
+        #print("dist_seq_pred: "+str(dist_seq_pred))
+        #print("rot_seq_pred"+str(rot_seq_pred))
         return rot_seq_pred, dist_seq_pred, rot_seq_est
     
 
