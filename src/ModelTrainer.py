@@ -139,8 +139,8 @@ class ModelTrainer(nn.Module):
             self.model.train() #Sets model to training mode
 
             #Gets a random permutation of the sequence slices and we loop through each per epoch
-            #seq_slices=list(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk))
-            seq_slices=list(range(self.seq_chunk-2*(self.seq_chunk+1),self.seq_len-self.seq_chunk+1,self.seq_chunk))
+            seq_slices=list(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk))
+            #seq_slices=list(range(self.seq_chunk-2*(self.seq_chunk+1),self.seq_len-self.seq_chunk+1,self.seq_chunk)) => for testing only
             random.shuffle(seq_slices) #Randomly shuffles the sequence slices that we loop through
 
             for seq_slice in tqdm(seq_slices,desc="Train Slice",leave=False):
@@ -158,21 +158,21 @@ class ModelTrainer(nn.Module):
                     imu_tensor=data['imu'][:, :seq_slice,:].to(self.device, non_blocking=True)
                     pad_mask=data['pad_mask'][:, :seq_slice].to(self.device, non_blocking=True).bool().long() #(B,seq_len)
                     plane_names=data['plane_name'] #Don't cast the plane names to the GPU, just need it for unormalization to get correct stats to use
-                    participant_name=data['participant_name']
-                    print(participant_name)
+                    #participant_name=data['participant_name']
+                    #print(participant_name)
                     #We remove sequence in batch if entire pose sequence is zero
-                    # valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
-                    # if valid_mask.sum()==0:
-                    #     continue
+                    valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
+                    if valid_mask.sum()==0:
+                        continue
 
-                    # #We only use valid sequences in batch
-                    # us_seq=us_seq[valid_mask,:,:,:,:]
-                    # pose_tensor=pose_tensor[valid_mask,:,:]
-                    # force_tensor=force_tensor[valid_mask,:,:]
-                    # imu_tensor=imu_tensor[valid_mask,:,:]
-                    # pad_mask=pad_mask[valid_mask,:,]
-                    # valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                    # plane_names=[plane_names[i] for i in valid_mask_indices]
+                    #We only use valid sequences in batch
+                    us_seq=us_seq[valid_mask,:,:,:,:]
+                    pose_tensor=pose_tensor[valid_mask,:,:]
+                    force_tensor=force_tensor[valid_mask,:,:]
+                    imu_tensor=imu_tensor[valid_mask,:,:]
+                    pad_mask=pad_mask[valid_mask,:,]
+                    valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                    plane_names=[plane_names[i] for i in valid_mask_indices]
 
                     signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
                     target=pose_tensor[:,-1:,:]
@@ -234,13 +234,12 @@ class ModelTrainer(nn.Module):
 
 
                     #########Log training loss per epoch per sequence slice and calculate training accuracy
-                    #loss.item() detaches from computational graph
                     self.logMetric(self.training_logger,'loss',seq_slice,loss.item())
                     
                     #Detach pred and target from computational graph, still on GPU
                     pred=pred.detach() 
                     target=target.detach()
-
+                    
                     #Unormalize the translation
                     unormalized_translation_pred=self.train_loader.dataset.unormalizeTranslationOnGPU(pred[:,:,4:],plane_names,device=self.device)
                     pred = torch.cat((pred[:,:,:4], unormalized_translation_pred), dim=2)
@@ -259,7 +258,7 @@ class ModelTrainer(nn.Module):
                         del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
                         del signal_seq,target,pred,aux_output,teacher_output,frame_seq 
                     #releases unused gpu cache
-                    torch.cuda.empty_cache()
+                    #torch.cuda.empty_cache()
 
                 #Compute and log training accuracy
                 train_quat_acc=train_quat_acc/train_total
@@ -287,18 +286,18 @@ class ModelTrainer(nn.Module):
                         plane_names=data['plane_name'] #Need this for unormalization
 
                         #We remove sequence in batch if entire pose sequence is zero
-                        # valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
-                        # if valid_mask.sum()==0:
-                        #     continue
+                        valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
+                        if valid_mask.sum()==0:
+                            continue
 
-                        # #We only use valid sequences in batch
-                        # us_seq=us_seq[valid_mask,:,:,:,:]
-                        # pose_tensor=pose_tensor[valid_mask,:,:]
-                        # force_tensor=force_tensor[valid_mask,:,:]
-                        # imu_tensor=imu_tensor[valid_mask,:,:]
-                        # pad_mask=pad_mask[valid_mask,:,]
-                        # valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                        # plane_names=[plane_names[i] for i in valid_mask_indices]
+                        #We only use valid sequences in batch
+                        us_seq=us_seq[valid_mask,:,:,:,:]
+                        pose_tensor=pose_tensor[valid_mask,:,:]
+                        force_tensor=force_tensor[valid_mask,:,:]
+                        imu_tensor=imu_tensor[valid_mask,:,:]
+                        pad_mask=pad_mask[valid_mask,:,]
+                        valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                        plane_names=[plane_names[i] for i in valid_mask_indices]
 
                         signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
                         target=pose_tensor[:,-1:,:] #Preserve sequence dimenion, (B,1,7), change this later if doing many-to-many
@@ -367,7 +366,7 @@ class ModelTrainer(nn.Module):
                             del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
                             del signal_seq,target,pred,aux_output,teacher_output,frame_seq 
 
-                        torch.cuda.empty_cache() #Release unsued GPU cache
+                        #torch.cuda.empty_cache() #Release unsued GPU cache
 
                     #Compute and log validation accuracy
                     valid_quat_acc=valid_quat_acc/valid_total
@@ -422,22 +421,22 @@ class ModelTrainer(nn.Module):
                     pad_mask=data['pad_mask'][:, :seq_slice].to(device, non_blocking=True).bool().long() #(B,seq_len)
                     plane_names=data['plane_name'] #Need this for unormalization
 
-                    # #We remove sequence in batch if entire pose sequence is zero
-                    # valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
-                    # if valid_mask.sum()==0:
-                    #     continue
+                    #We remove sequence in batch if entire pose sequence is zero
+                    valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
+                    if valid_mask.sum()==0:
+                        continue
 
-                    # #We only use valid sequences in batch
-                    # us_seq=us_seq[valid_mask,:,:,:,:]
-                    # pose_tensor=pose_tensor[valid_mask,:,:]
-                    # force_tensor=force_tensor[valid_mask,:,:]
-                    # imu_tensor=imu_tensor[valid_mask,:,:]
-                    # pad_mask=pad_mask[valid_mask,:,]
-                    # valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                    # plane_names=[plane_names[i] for i in valid_mask_indices]
+                    #We only use valid sequences in batch
+                    us_seq=us_seq[valid_mask,:,:,:,:]
+                    pose_tensor=pose_tensor[valid_mask,:,:]
+                    force_tensor=force_tensor[valid_mask,:,:]
+                    imu_tensor=imu_tensor[valid_mask,:,:]
+                    pad_mask=pad_mask[valid_mask,:,]
+                    valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                    plane_names=[plane_names[i] for i in valid_mask_indices]
 
-                    # signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
-                    # target=pose_tensor[:,-1:,:] #Preserve sequence dimenion, (B,1,7), change this later if doing many-to-many
+                    signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
+                    target=pose_tensor[:,-1:,:] #Preserve sequence dimenion, (B,1,7), change this later if doing many-to-many
 
                     #Initialize the hidden states and memory buffers with zeros
                     
@@ -490,7 +489,7 @@ class ModelTrainer(nn.Module):
                         del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
                         del signal_seq,target,pred,aux_output
 
-                    torch.cuda.empty_cache() #Release unsued GPU cache
+                    #torch.cuda.empty_cache() #Release unsued GPU cache
 
                 #Compute and log validation accuracy
                 test_quat_acc=test_quat_acc/test_total

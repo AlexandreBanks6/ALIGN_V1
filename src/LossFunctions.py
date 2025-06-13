@@ -19,28 +19,58 @@ import utils
 class AngleErrDistNormLoss(nn.Module):
     #Simple loss function L=(2/pi)*acos(q_target^-1*q_pred)+||T_target-T_pred||
     #Where ||.|| is the L2 norm
-    def __init__(self):
+    def __init__(self,alpha,beta,gamma,delta,verbose=False):
         super().__init__()
+        self.alpha=alpha #angular error loss weight
+        self.beta=beta #quaternion cosine similarity loss weight
+        self.gamma=gamma #norm loss (ensures quaternion is norm=1) weight
+        self.delta=delta #translation norm weight
+        self.verbose=verbose
+
     def forward(self,pred,target):
         #Input pred & target are dimenion (B,1,7) for many-to-one or (B,T,7) for many-to-many
         #This loss function generalizes for both cases
         #Extract quaternion and translation components
         q_pred=pred[:,:,:4] #(B,T,4) where T=1 for many-to-one
+        q_pred_norm=torch.norm(q_pred,dim=2,p=2) #Gives (B,T)
         q_target=target[:,:,:4] #(B,T,4) where T=1 for many-to-one
+        q_target_norm=torch.norm(q_target,dim=2,p=2) #gives (B,T)
 
-        T_pred=pred[:,:,4:] #(B,T,4) where T=1 for many-to-one
-        T_target=target[:,:,4:] #(B,T,4) where T=1 for many-to-one
+        T_pred=pred[:,:,4:] #(B,T,3) where T=1 for many-to-one
+        T_target=target[:,:,4:] #(B,T,3) where T=1 for many-to-one
 
-        #Quaternion loss (angular difference in rad, divide by pi for normalized)
-        quat_loss=utils.quatAngularDiffTorch(q_pred,q_target,convert_to_deg=False) #Size (B,T)
-        
-        quat_loss=torch.div(quat_loss,3.14159)  #Normalize by pi because largest angle we can get is pi
-        #For now we will try Euclidean distance, can try MSE if wanted
+        ########Rotational Losses########
+        #Angular error loss (difference between two rotations in rad)
+        ang_err=utils.quatAngularDiffTorch(q_pred,q_target,convert_to_deg=False) #Size (B,T)
+        ang_err=torch.div(ang_err,3.14159)  #Normalize by pi because largest angle we can get is pi
+        ang_loss=self.alpha*ang_err.mean() #mean across all batches and sequences
+
+        #Quaternion 1-cosine similarity loss => Unecessary since above does the angular loss
+        # cos_sim=(q_pred*q_target).sum(dim=2) #Dot product along final dimenion => gives (B,T)
+        # cos_sim=torch.div(cos_sim,q_pred_norm*q_target_norm) #Normalizes dot product
+        # cos_sim=torch.clamp(cos_sim,-1,1) #Ensures all values are between -1 and 1
+        # cos_sim=cos_sim.mean() #Mean across all batches and sequences
+        # cos_sim_loss=self.beta*(1.0-torch.abs(cos_sim)) #maybe add absolute value about cos_sim
+
+        #Norm Loss (enforces normalized quaternion)        
+        q_pred_norm=q_pred_norm.mean() #Gets the mean norm of q_pred across all batches and sequences
+        norm_loss=self.gamma*(1.0-q_pred_norm)
+
+        ########Translation Loss##########
         trans_diff=T_pred-T_target #T_pred and T_target are already normalized
         trans_loss=torch.norm(trans_diff,dim=2,p=2) #Size (B,T)
-        total_loss=quat_loss+trans_loss #Size (B,T)
-        avg_batch_loss=total_loss.mean() #Scalar (mean across all batches and sequences)
-        return avg_batch_loss
+        trans_loss=self.delta*trans_loss.mean() #Mean across all batches and sequences
+
+
+        if self.verbose:
+            print('ang_loss '+str(ang_loss))
+            #print('cos_sim_loss '+str(cos_sim_loss))
+            print('norm_loss '+str(norm_loss))
+            print('trans_loss '+str(trans_loss))
+        
+        #Compute total loss:
+        total_loss=ang_loss+norm_loss+trans_loss #+cos_sim_loss
+        return total_loss
     
 class ProbeNetLoss(nn.Module):
     #Loss function (includes auxiliary) L=-(1/||q_pred||)*q_pred*q_target + alpha*(1-||q_pred||^2)^2 - beta*sono_probs*diag(weight_vec)*log(aux_output)

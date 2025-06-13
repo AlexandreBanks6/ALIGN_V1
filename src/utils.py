@@ -334,7 +334,8 @@ def quatMultiplyTorch(q1,q2):
     z=w1*z2+x1*y2-y1*x2+z1*w2
 
     prod=torch.stack([w,x,y,z],dim=-1)
-    return prod    
+    return prod
+
 
 
 #########################Results Plotting Functions#######################
@@ -470,8 +471,8 @@ def computeTestStats(test_logger,save_file=None,trans_units='cm'):
         #Convert from m to cm
         trans_errs=[[val*100 for val in sublist] for sublist in trans_errs]
 
-    quat_errs=np.array(quat_errs,dtype='float32')
-    trans_errs=np.array(trans_errs,dtype='float32')
+    quat_errs=np.array(quat_errs[0],dtype='float32')
+    trans_errs=np.array(trans_errs[0],dtype='float32')
 
     quat_err_avg=float(np.mean(quat_errs))
     quat_err_std=float(np.std(quat_errs))

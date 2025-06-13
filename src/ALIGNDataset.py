@@ -19,7 +19,7 @@ from scipy.signal import butter,filtfilt,bessel
 
 
 class ALIGNDataset(Dataset):
-    def __init__(self,data_root,participants_num,fixed_seq_length=None,
+    def __init__(self,data_root,participants_num,fixed_seq_length={'AC':None,'FL':None,'HC':None,'TCD':None},
                  standard_planes=['AC','FL','HC','TCD'],us_framesize=(256,256),
                  is_interpnans=False,interp_method='linear',
                  is_reject=False,rejectseq_perc={'pose':0.14,'force':0.12,'imu':0.25},end_seq_reject_perc=0.05,
@@ -38,7 +38,7 @@ class ALIGNDataset(Dataset):
         '''
         data_root (string): main directory where scans are
         participants_num (list): List of the participant IDs that we are using (used to define train/test)
-        fixed_seq_length (None or float): if set, enforces a fixed sequence length. Fixed sequence length is in time (t_l). This is converted to samples by t_l*sample_rate.
+        fixed_seq_length (dict of None or float): if set, enforces a fixed sequence length. Fixed sequence length is in time (t_l). This is converted to samples by t_l*sample_rate.
         sample_rate=resampling_freq if is_resample=True, sample_rate=makeuniform_freq if is_makeuniform=True and sample_rate ~=30 if the other's aren't set
 
         standard_planes (list): which standard planes we are using. HC and BPD typically annotated at same time. So only really need to include HC
@@ -70,15 +70,21 @@ class ALIGNDataset(Dataset):
         Interpolation of NaN values has to go before filtering, if it is after the entire pipeline, signal looks strange
 
         '''
-        if fixed_seq_length is not None:
-            if is_resample:
-                fixed_seq_length=fixed_seq_length*resampling_freq #If we are re-sampling at end, then fixed sequence length in samples converted using resampling_freq
-            elif is_makeuniform:
-                fixed_seq_length=fixed_seq_length*makeuniform_freq
-            else:
-                fixed_seq_length=fixed_seq_length*30
-            
-            fixed_seq_length=int(fixed_seq_length)
+        fixed_seq_length_new={}
+        for key,val in fixed_seq_length.items():
+            new_val=val
+            if val is not None:
+                if is_resample:
+                    new_val=val*resampling_freq #If we are re-sampling at end, then fixed sequence length in samples converted using resampling_freq
+                elif is_makeuniform:
+                    new_val=val*makeuniform_freq #We are using the make-uniform frequences
+                else:
+                    new_val=val*30 #Assumed sampling rate is 30 Hz
+                
+                new_val=int(new_val)
+            fixed_seq_length_new[key]=new_val
+        fixed_seq_length=fixed_seq_length_new
+                
 
         #Update class vars
         self.data_root=data_root
@@ -692,10 +698,12 @@ class ALIGNDataset(Dataset):
 
         ###########Padding Sequence if we have global sequence length########
         length=len(time_array)
+        #extract correct fixed_seq_length depending on the plane name
+        fixed_seq_length=self.fixed_seq_length[plane_name]
         
-        if self.fixed_seq_length is not None:
-            if length<self.fixed_seq_length: #Must pad, sequence shorter than fixed sequence length
-                pad_len=self.fixed_seq_length-length
+        if fixed_seq_length is not None:
+            if length<fixed_seq_length: #Must pad, sequence shorter than fixed sequence length
+                pad_len=fixed_seq_length-length
 
                 us_array=np.pad(us_array,((pad_len,0),(0,0),(0,0),(0,0)),mode='constant',constant_values=0)
 
@@ -711,16 +719,16 @@ class ALIGNDataset(Dataset):
                 imu_mask = torch.cat([torch.zeros(pad_len, dtype=torch.bool), torch.from_numpy(imu_mask)])
 
             else: #current sequence length is greater than fixed sequence length
-                us_array=us_array[-self.fixed_seq_length:]
-                pose_array=pose_array[-self.fixed_seq_length:]
-                force_array=force_array[-self.fixed_seq_length:]
-                imu_array=imu_array[-self.fixed_seq_length:]
-                time_array=time_array[-self.fixed_seq_length:]
-                mask=torch.ones(self.fixed_seq_length, dtype=torch.bool)
+                us_array=us_array[-fixed_seq_length:]
+                pose_array=pose_array[-fixed_seq_length:]
+                force_array=force_array[-fixed_seq_length:]
+                imu_array=imu_array[-fixed_seq_length:]
+                time_array=time_array[-fixed_seq_length:]
+                mask=torch.ones(fixed_seq_length, dtype=torch.bool)
 
-                pose_mask = torch.from_numpy(pose_mask[-self.fixed_seq_length:])
-                force_mask = torch.from_numpy(force_mask[-self.fixed_seq_length:])
-                imu_mask = torch.from_numpy(imu_mask[-self.fixed_seq_length:])
+                pose_mask = torch.from_numpy(pose_mask[-fixed_seq_length:])
+                force_mask = torch.from_numpy(force_mask[-fixed_seq_length:])
+                imu_mask = torch.from_numpy(imu_mask[-fixed_seq_length:])
         else: #Not using global fixed length sequences
             mask=torch.ones(length, dtype=torch.bool) #(N,)
 
