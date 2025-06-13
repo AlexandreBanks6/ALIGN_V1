@@ -45,12 +45,12 @@ class AngleErrDistNormLoss(nn.Module):
         ang_err=torch.div(ang_err,3.14159)  #Normalize by pi because largest angle we can get is pi
         ang_loss=self.alpha*ang_err.mean() #mean across all batches and sequences
 
-        #Quaternion 1-cosine similarity loss => Unecessary since above does the angular loss
-        # cos_sim=(q_pred*q_target).sum(dim=2) #Dot product along final dimenion => gives (B,T)
-        # cos_sim=torch.div(cos_sim,q_pred_norm*q_target_norm) #Normalizes dot product
-        # cos_sim=torch.clamp(cos_sim,-1,1) #Ensures all values are between -1 and 1
-        # cos_sim=cos_sim.mean() #Mean across all batches and sequences
-        # cos_sim_loss=self.beta*(1.0-torch.abs(cos_sim)) #maybe add absolute value about cos_sim
+        #Quaternion 1-cosine similarity loss => Might not be necessary since above does the angular loss
+        cos_sim=(q_pred*q_target).sum(dim=2) #Dot product along final dimenion => gives (B,T)
+        cos_sim=torch.div(cos_sim,q_pred_norm*q_target_norm) #Normalizes dot product
+        cos_sim=torch.clamp(cos_sim,-1,1) #Ensures all values are between -1 and 1
+        cos_sim=cos_sim.mean() #Mean across all batches and sequences
+        cos_sim_loss=self.beta*(1.0-torch.abs(cos_sim)) #maybe add absolute value about cos_sim
 
         #Norm Loss (enforces normalized quaternion)        
         q_pred_norm=q_pred_norm.mean() #Gets the mean norm of q_pred across all batches and sequences
@@ -64,12 +64,12 @@ class AngleErrDistNormLoss(nn.Module):
 
         if self.verbose:
             print('ang_loss '+str(ang_loss))
-            #print('cos_sim_loss '+str(cos_sim_loss))
+            print('cos_sim_loss '+str(cos_sim_loss))
             print('norm_loss '+str(norm_loss))
             print('trans_loss '+str(trans_loss))
         
         #Compute total loss:
-        total_loss=ang_loss+norm_loss+trans_loss #+cos_sim_loss
+        total_loss=ang_loss+norm_loss+trans_loss+cos_sim_loss
         return total_loss
     
 class ProbeNetLoss(nn.Module):
