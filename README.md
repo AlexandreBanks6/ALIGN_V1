@@ -9,9 +9,11 @@ This repository contains a collection of classes and scripts for annotation, pre
 
 *Affiliations:* Harvard University, University of British Columbia (Robotics and Control Laboratory; Dr. Septimiu Salcudean), University of Oxford (Noble Group Dr. Alison Noble)
 
+# Using & Running the Code
+Below is a diagram summarizing the different scripts, classes, and subdirectories and their functionalities.
+
 # Installation
 
-# Using & Running the Code
 
 # License
 
