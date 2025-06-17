@@ -61,7 +61,33 @@ The primary notebook for interfacing with the ALIGNDataset class and the model c
 A jupyter notebook with lots of blocks that can be run to visualize the data.
 
 # Installation
+1. _Visual Studio Code_
+   - [https://code.visualstudio.com/download](https://code.visualstudio.com/download)
+   - Install the Jupyter, Pylance, Python and Python Debugger extensions
+2. _Python_
+   - [https://www.python.org/downloads/release/python-31016/](https://www.python.org/downloads/release/python-31016/)
+   - We used Python 3.10.16
+   - Create a virtual environment with:
+     ```
+     python -m venv C:\path\to\new\virtual\environment
+     ```
+3. _pip_
+  ```
+  python -m pip install -U pip
+  ```
+4. _requirements.txt_
+   - CD to ALIGN_V1 directory
+   - Activate the virtual environment created in step 2. with:
+     ```
+     <venvdirectory>\Scripts\activate
+     ```
+   - Install the packages with:
+     ```
+     pip install -r requirements.txt
+     ```
 
+# Platform compatability
+Currently this code is only compatable with Windows platforms, but it can be easily ported to Linux by just changing the way the file path names are handled (using os.join instead of explicitly defining '//' in the file paths).
 
 # License
 
