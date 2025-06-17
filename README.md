@@ -12,6 +12,31 @@ This repository contains a collection of classes and scripts for annotation, pre
 # Using & Running the Code
 Below is a diagram summarizing the different scripts, classes, and subdirectories and their functionalities.
 
+![](https://github.com/AlexandreBanks6/ALIGN_V1/blob/main/demoImages/ALIGN_CodeOrganization.png)
+
+Important notes on these scripts and classes are listed below:
+
+**SequenceExtraction.py**
+
+Run this script to annotate the US frame number at the start and end of each sequence of motions leading to a standard plane. It will save the start and end in a .yaml that is saved in the same repository of the rest of the data for that scan. 
+Here we see an example of the .yaml, where each standard plane name is followed by the start US frame number (when the sonographer starts to move towards that standard plane - also when sonographer unfreezes the screen from the prior standard plane) and the end US frame number, which is the frame number when the sonographer freezes the image. 
+
+![](https://github.com/AlexandreBanks6/ALIGN_V1/blob/main/demoImages/FrameAnnotationYaml.png)
+
+**Preprocessing.py**
+
+Run this to change the ultrasound probe pose from cam_T_appendage to mom_T_probe as shown in the following image:
+
+![](https://github.com/AlexandreBanks6/ALIGN_V1/blob/main/demoImages/ImportantTransformations.png)
+
+This script also changes the raw IMU readings to acceleration in m/s^2 and gyroscope in degrees/second. It also runs optical character recognition to remove metadata from the ultrasoung images. The preprocessed force, pose, and IMU readings along with the time stamp and ultrasounf frames numbers are saved to a file preprocessed.csv in the same directory as the scan data (see below). Ultrasound frames corresponding to the period of time when the sonographer is moving to a standard plane (as indicated by the FrameSeq.yaml obtained from SequenceExtraction.py) are saved in the usframes/ directory of in the same directory as the scan data.
+
+![](https://github.com/AlexandreBanks6/ALIGN_V1/blob/main/demoImages/DataDirectory.png)
+
+
+
+
+
 # Installation
 
 
