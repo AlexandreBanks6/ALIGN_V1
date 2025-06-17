@@ -16,14 +16,14 @@ Below is a diagram summarizing the different scripts, classes, and subdirectorie
 
 Important notes on these scripts and classes are listed below:
 
-**SequenceExtraction.py**
+### SequenceExtraction.py
 
 Run this script to annotate the US frame number at the start and end of each sequence of motions leading to a standard plane. It will save the start and end in a .yaml that is saved in the same repository of the rest of the data for that scan. 
 Here we see an example of the .yaml, where each standard plane name is followed by the start US frame number (when the sonographer starts to move towards that standard plane - also when sonographer unfreezes the screen from the prior standard plane) and the end US frame number, which is the frame number when the sonographer freezes the image. 
 
 ![](https://github.com/AlexandreBanks6/ALIGN_V1/blob/main/demoImages/FrameAnnotationYaml.png)
 
-**Preprocessing.py**
+### Preprocessing.py
 
 Run this to change the ultrasound probe pose from cam_T_appendage to mom_T_probe as shown in the following image:
 
@@ -33,12 +33,12 @@ This script also converts the raw IMU readings to acceleration in m/s^2 and gyro
 
 ![](https://github.com/AlexandreBanks6/ALIGN_V1/blob/main/demoImages/DataDirectory.png)
 
-**Registration.py**
+### Registration.py
 
 Solves for the rigid cam_T_mom registration transform based on two sweeps (pelvis -> fundus and right lateral -> left lateral) using a geometric + RANSAC approach. This could be updated to update the cam_T_mom registration using the point cloud from the depth map of the Intel RealSense data if the mother is moving. Below is an example of a signal after interpolating NaNs -> uniformly resampling (at 100 Hz) -> low pass filtering (5 Hz cut-off) -> downsampling at 20 Hz. Note that the original signal has a variable sample rate in the time domain, but is roughly ~30 Hz.
 
 
-**ALIGNDataset.py**
+### ALIGNDataset.py
 
 This is an optimized class to efficiently extract, reject, interpolate, filter and re-sample multi-modal data (images and pose,force and imu signals). This can be initialized (init) prior to model training, and then indexing its object will invoke the getitem method to extract sequences of data for any given standard plane. An explanation of the input parameters to the class is described after the init() method, please refer to this description. Re-sampling the signals satisfy the nyquist law that the sampling rate >= 2*signal freq. This class also applies various types of signal normalization to ensure the input signals to the model are within similar ranges.
 
@@ -54,10 +54,10 @@ This is an example of the signals with normalization (linearization using (X-X_m
 
 ![](https://github.com/AlexandreBanks6/ALIGN_V1/blob/main/demoImages/DataWithLinearization.png)
 
-**main.ipynb**
+### main.ipynb
 The primary notebook for interfacing with the ALIGNDataset class and the model classes to adjust parameters to train and test the models. Defines the dataset split, loads in the data, sets up the model (and parameters, intializes the optimizer and configures the loss functions.
 
-**dataVisualizationTest.ipynb**
+### dataVisualizationTest.ipynb
 A jupyter notebook with lots of blocks that can be run to visualize the data.
 
 # Installation
