@@ -34,7 +34,7 @@ class AngleErrDistNormLoss(nn.Module):
         q_pred=pred[:,:,:4] #(B,T,4) where T=1 for many-to-one
         q_pred_norm=torch.norm(q_pred,dim=2,p=2) #Gives (B,T)
         q_target=target[:,:,:4] #(B,T,4) where T=1 for many-to-one
-        q_target_norm=torch.norm(q_target,dim=2,p=2) #gives (B,T)
+        #q_target_norm=torch.norm(q_target,dim=2,p=2) #gives (B,T)
 
         T_pred=pred[:,:,4:] #(B,T,3) where T=1 for many-to-one
         T_target=target[:,:,4:] #(B,T,3) where T=1 for many-to-one
@@ -46,11 +46,11 @@ class AngleErrDistNormLoss(nn.Module):
         ang_loss=self.alpha*ang_err.mean() #mean across all batches and sequences
 
         #Quaternion 1-cosine similarity loss => Might not be necessary since above does the angular loss
-        cos_sim=(q_pred*q_target).sum(dim=2) #Dot product along final dimenion => gives (B,T)
-        cos_sim=torch.div(cos_sim,q_pred_norm*q_target_norm) #Normalizes dot product
-        cos_sim=torch.clamp(cos_sim,-1,1) #Ensures all values are between -1 and 1
-        cos_sim=cos_sim.mean() #Mean across all batches and sequences
-        cos_sim_loss=self.beta*(1.0-torch.abs(cos_sim)) #maybe add absolute value about cos_sim
+        # cos_sim=(q_pred*q_target).sum(dim=2) #Dot product along final dimenion => gives (B,T)
+        # cos_sim=torch.div(cos_sim,q_pred_norm*q_target_norm) #Normalizes dot product
+        # cos_sim=torch.clamp(cos_sim,-1,1) #Ensures all values are between -1 and 1
+        # cos_sim=cos_sim.mean() #Mean across all batches and sequences
+        # cos_sim_loss=self.beta*(1.0-torch.abs(cos_sim)) #maybe add absolute value about cos_sim
 
         #Norm Loss (enforces normalized quaternion)        
         q_pred_norm=q_pred_norm.mean() #Gets the mean norm of q_pred across all batches and sequences
@@ -64,24 +64,25 @@ class AngleErrDistNormLoss(nn.Module):
 
         if self.verbose:
             print('ang_loss '+str(ang_loss))
-            print('cos_sim_loss '+str(cos_sim_loss))
+            #print('cos_sim_loss '+str(cos_sim_loss))
             print('norm_loss '+str(norm_loss))
             print('trans_loss '+str(trans_loss))
         
         #Compute total loss:
-        total_loss=ang_loss+norm_loss+trans_loss+cos_sim_loss
+        total_loss=ang_loss+norm_loss+trans_loss #+cos_sim_loss
         return total_loss
     
 class ProbeNetLoss(nn.Module):
     #Loss function (includes auxiliary) L=-(1/||q_pred||)*q_pred*q_target + alpha*(1-||q_pred||^2)^2 - beta*sono_probs*diag(weight_vec)*log(aux_output)
     #Where ||.|| is the L2 norm
-    def __init__(self,alpha,beta,zeta,gamma,teacher_class_weights):
+    def __init__(self,alpha,beta,zeta,gamma,teacher_class_weights,verbose=False):
         super().__init__()
         self.alpha=alpha #Multiplies norm of rotational loss
         self.beta=beta #Multiplies auxiliary loss
         self.zeta=zeta #Multiplies similarity part of rotational loss
         self.gamma=gamma #Multiplies translation loss
         self.teacher_class_weights=teacher_class_weights #Vector of weights multiplying prediction probabilities
+        self.verbose=verbose
     
     def forward(self,pred,target,aux_output,teacher_output):
         '''
@@ -129,10 +130,11 @@ class ProbeNetLoss(nn.Module):
         trans_loss=self.gamma*trans_norm
 
         #Total loss
-        print('sim_loss: '+str(sim_loss))
-        print('norm_loss: '+str(norm_loss))
-        print('aux_loss: '+str(aux_loss))
-        print('trans_loss: '+str(trans_loss))
+        if self.verbose:
+            print('sim_loss: '+str(sim_loss))
+            print('norm_loss: '+str(norm_loss))
+            print('aux_loss: '+str(aux_loss))
+            print('trans_loss: '+str(trans_loss))
 
         loss=sim_loss+norm_loss+aux_loss+trans_loss
 

@@ -139,7 +139,7 @@ class ModelTrainer(nn.Module):
             self.model.train() #Sets model to training mode
 
             #Gets a random permutation of the sequence slices and we loop through each per epoch
-            seq_slices=list(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk))
+            seq_slices=list(range(4*self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk))
             #seq_slices=list(range(self.seq_chunk-2*(self.seq_chunk+1),self.seq_len-self.seq_chunk+1,self.seq_chunk)) => for testing only
             random.shuffle(seq_slices) #Randomly shuffles the sequence slices that we loop through
 
@@ -158,21 +158,25 @@ class ModelTrainer(nn.Module):
                     imu_tensor=data['imu'][:, :seq_slice,:].to(self.device, non_blocking=True)
                     pad_mask=data['pad_mask'][:, :seq_slice].to(self.device, non_blocking=True).bool().long() #(B,seq_len)
                     plane_names=data['plane_name'] #Don't cast the plane names to the GPU, just need it for unormalization to get correct stats to use
-                    #participant_name=data['participant_name']
-                    #print(participant_name)
+                    participant_name=data['participant_name']
+                    print(participant_name)
                     #We remove sequence in batch if entire pose sequence is zero
                     valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
-                    if valid_mask.sum()==0:
+                    if (~valid_mask).sum()>0: #Skip batches smaller than 2 because batchnorm doesn't work
+                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
+                        del valid_mask
+                        #torch.cuda.empty_cache()
+
                         continue
 
-                    #We only use valid sequences in batch
-                    us_seq=us_seq[valid_mask,:,:,:,:]
-                    pose_tensor=pose_tensor[valid_mask,:,:]
-                    force_tensor=force_tensor[valid_mask,:,:]
-                    imu_tensor=imu_tensor[valid_mask,:,:]
-                    pad_mask=pad_mask[valid_mask,:,]
-                    valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                    plane_names=[plane_names[i] for i in valid_mask_indices]
+                    # #We only use valid sequences in batch
+                    # us_seq=us_seq[valid_mask,:,:,:,:]
+                    # pose_tensor=pose_tensor[valid_mask,:,:]
+                    # force_tensor=force_tensor[valid_mask,:,:]
+                    # imu_tensor=imu_tensor[valid_mask,:,:]
+                    # pad_mask=pad_mask[valid_mask,:,]
+                    # valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                    # plane_names=[plane_names[i] for i in valid_mask_indices]
 
                     signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
                     target=pose_tensor[:,-1:,:]
@@ -185,28 +189,32 @@ class ModelTrainer(nn.Module):
                         pred,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                         loss=self.loss_fun(pred,target)
                     elif self.model_type=='PROBENET':
+                        print('Entered Model Evaluation')
                         pose_seq=signal_seq[:,:,:7]
-                        pred_seq,aux_output,_=self.model(us_seq,pose_seq,pose_seq,pad_mask,seq_slice) #Output is the predicted sequence and the auxiliary output
+                        pred_seq,aux_output,_=self.model(us_seq,pose_seq,pose_seq,pad_mask,seq_slice) #Output is the predicted sequence and the auxiliary output                        
                         pred=pred_seq[:,-1:,:]
 
-                        # non_nan_mask=~torch.isnan(pred).all(dim=(1,2)) #Checks for NaN values across all sequences, shape (B,)
-                        # non_nan_mask&=~torch.isnan(target).all(dim=(1,2)) #Also checks that target is not nan
-                        # print(non_nan_mask)
-                        # #Skip this batch if all sequences are NaNs
-                        # if non_nan_mask.sum()==0:
-                        #     continue
-                        # pred=pred[non_nan_mask,:,:]
-                        # target=target[non_nan_mask,:,:]
-                        # aux_output=aux_output[non_nan_mask,:,:,:]
-                        # us_seq=us_seq[non_nan_mask,:,:,:,:]
-                        # non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                        # plane_names=[plane_names[i] for i in non_nan_indices]
+                        non_nan_mask=~torch.isnan(pred).all(dim=(1,2)) #Checks for NaN values across all sequences, shape (B,)
+                        non_nan_mask&=~torch.isnan(target).all(dim=(1,2)) #Also checks that target is not nan
+                        #Skip this batch if all sequences are NaNs
+                        if (~non_nan_mask).sum()>0:
+                            print('All NaNs')
+                            del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
+                            del pose_seq,pred_seq,aux_output,pred,signal_seq,target,non_nan_mask #valid_mask
+                            #torch.cuda.empty_cache()
+                            continue
+                        pred=pred[non_nan_mask,:,:]
+                        target=target[non_nan_mask,:,:]
+                        aux_output=aux_output[non_nan_mask,:,:,:]
+                        us_seq=us_seq[non_nan_mask,:,:,:,:]
+                        non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                        plane_names=[plane_names[i] for i in non_nan_indices]
 
                         with torch.no_grad(): #Computes the output of sononet to find auxiliary loss
                             img_dim=self.train_loader.dataset.us_framesize #Dimensions of input frames
-                            frame_seq=us_seq.view(-1,img_dim[0]*img_dim[1])
-                            #frame_seq = 255. * (frame_seq - frame_seq.mean(1, keepdim=True))/frame_seq.std(1, keepdim=True)
-                            frame_seq=255.*frame_seq #For now we unormalize by multiplying by 255, line above is what was in Droste 
+                            frame_seq=us_seq.contiguous().view(-1,img_dim[0]*img_dim[1])
+                            frame_seq = 255. * (frame_seq - frame_seq.mean(1, keepdim=True))/frame_seq.std(1, keepdim=True)
+                            #frame_seq=255.*frame_seq #For now we unormalize by multiplying by 255, line above is what was in Droste 
                             frame_seq = frame_seq.view(-1, 1, img_dim[0], img_dim[1])
                             # teacher_output = self.teacher(frame_seq_)[0]
                             teacher_output = []
@@ -222,9 +230,12 @@ class ModelTrainer(nn.Module):
                         loss=self.loss_fun(pred,target,aux_output,teacher_output)
 
                     #Backprop
-                    self.optimizer.zero_grad()
-                    loss.backward()
-                    self.optimizer.step()
+                    if torch.isnan(loss):
+                        self.optimizer.zero_grad()
+                    else:
+                        self.optimizer.zero_grad()
+                        loss.backward()
+                        self.optimizer.step()
                     if self.verbose:
                         #Log GPU memory usage
                         allocated = torch.cuda.memory_allocated(self.device) / 1024**2  # In MB
@@ -237,8 +248,14 @@ class ModelTrainer(nn.Module):
                     self.logMetric(self.training_logger,'loss',seq_slice,loss.item())
                     
                     #Detach pred and target from computational graph, still on GPU
-                    pred=pred.detach() 
-                    target=target.detach()
+                    if self.model_type=='ALIGN':
+                        pred=pred.detach() 
+                        target=target.detach()
+                    elif self.model_type=='PROBENET':
+                        pred=pred.detach() 
+                        target=target.detach()
+                        aux_output=aux_output.detach()
+                        teacher_output=teacher_output.detach()
                     
                     #Unormalize the translation
                     unormalized_translation_pred=self.train_loader.dataset.unormalizeTranslationOnGPU(pred[:,:,4:],plane_names,device=self.device)
@@ -252,11 +269,12 @@ class ModelTrainer(nn.Module):
                     train_trans_acc+=trans_acc.cpu().item()
                     train_total+=1
                     if self.model_type=='ALIGN':
-                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
+                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
                         del signal_seq,target,pred,hidden,memory
                     elif self.model_type=='PROBENET':
-                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
-                        del signal_seq,target,pred,aux_output,teacher_output,frame_seq 
+                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
+                        del signal_seq,target,pred,aux_output,teacher_output
+                        del pose_seq,pred_seq,non_nan_mask,non_nan_indices,frame_seq #valid_mask,valid_mask_indices,
                     #releases unused gpu cache
                     #torch.cuda.empty_cache()
 
@@ -287,17 +305,20 @@ class ModelTrainer(nn.Module):
 
                         #We remove sequence in batch if entire pose sequence is zero
                         valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
-                        if valid_mask.sum()==0:
+                        if (~valid_mask).sum()>0:
+                            del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
+                            del valid_mask
+                            #torch.cuda.empty_cache()
                             continue
 
-                        #We only use valid sequences in batch
-                        us_seq=us_seq[valid_mask,:,:,:,:]
-                        pose_tensor=pose_tensor[valid_mask,:,:]
-                        force_tensor=force_tensor[valid_mask,:,:]
-                        imu_tensor=imu_tensor[valid_mask,:,:]
-                        pad_mask=pad_mask[valid_mask,:,]
-                        valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                        plane_names=[plane_names[i] for i in valid_mask_indices]
+                        # #We only use valid sequences in batch
+                        # us_seq=us_seq[valid_mask,:,:,:,:]
+                        # pose_tensor=pose_tensor[valid_mask,:,:]
+                        # force_tensor=force_tensor[valid_mask,:,:]
+                        # imu_tensor=imu_tensor[valid_mask,:,:]
+                        # pad_mask=pad_mask[valid_mask,:,]
+                        # valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                        # plane_names=[plane_names[i] for i in valid_mask_indices]
 
                         signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
                         target=pose_tensor[:,-1:,:] #Preserve sequence dimenion, (B,1,7), change this later if doing many-to-many
@@ -313,23 +334,26 @@ class ModelTrainer(nn.Module):
                             pred=pred_seq[:,-1:,:] #(B,1,7)
 
                             ############Handle NaN's in the prediction#############
-                            # non_nan_mask=~torch.isnan(pred).all(dim=(1,2)) #Checks for NaN values across all sequences, shape (B,)
-                            # non_nan_mask&=~torch.isnan(target).all(dim=(1,2)) #Also checks that target is not nan
-                            # #Skip this batch if all sequences are NaNs
-                            # if non_nan_mask.sum()==0:
-                            #     continue
-                            # pred=pred[non_nan_mask,:,:]
-                            # target=target[non_nan_mask,:,:]
-                            # aux_output=aux_output[non_nan_mask,:,:,:]
-                            # us_seq=us_seq[non_nan_mask,:,:,:,:]
-                            # non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                            # plane_names=[plane_names[i] for i in non_nan_indices]
+                            non_nan_mask=~torch.isnan(pred).all(dim=(1,2)) #Checks for NaN values across all sequences, shape (B,)
+                            non_nan_mask&=~torch.isnan(target).all(dim=(1,2)) #Also checks that target is not nan
+                            #Skip this batch if all sequences are NaNs
+                            if (~non_nan_mask).sum()>0:
+                                del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
+                                del pose_seq,pred_seq,aux_output,pred,signal_seq,target,non_nan_mask #valid_mask
+                                #torch.cuda.empty_cache()
+                                continue
+                            pred=pred[non_nan_mask,:,:]
+                            target=target[non_nan_mask,:,:]
+                            aux_output=aux_output[non_nan_mask,:,:,:]
+                            us_seq=us_seq[non_nan_mask,:,:,:,:]
+                            non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                            plane_names=[plane_names[i] for i in non_nan_indices]
 
                             with torch.no_grad(): #Computes the output of sononet to find auxiliary loss
                                 img_dim=self.train_loader.dataset.us_framesize #Dimensions of input frames
-                                frame_seq=us_seq.view(-1,img_dim[0]*img_dim[1])
-                                #frame_seq = 255. * (frame_seq - frame_seq.mean(1, keepdim=True))/frame_seq.std(1, keepdim=True)
-                                frame_seq=255.*frame_seq #For now we unormalize by multiplying by 255, line above is what was in Droste 
+                                frame_seq=us_seq.contiguous().view(-1,img_dim[0]*img_dim[1])
+                                frame_seq = 255. * (frame_seq - frame_seq.mean(1, keepdim=True))/frame_seq.std(1, keepdim=True)
+                                #frame_seq=255.*frame_seq #For now we unormalize by multiplying by 255, line above is what was in Droste 
                                 frame_seq = frame_seq.view(-1, 1, img_dim[0], img_dim[1])
                                 # teacher_output = self.teacher(frame_seq_)[0]
                                 teacher_output = []
@@ -360,11 +384,12 @@ class ModelTrainer(nn.Module):
                         valid_total+=1
 
                         if self.model_type=='ALIGN':
-                            del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
+                            del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
                             del signal_seq,target,pred,hidden,memory
                         elif self.model_type=='PROBENET':
-                            del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
-                            del signal_seq,target,pred,aux_output,teacher_output,frame_seq 
+                            del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
+                            del signal_seq,target,pred,aux_output,teacher_output
+                            del pose_seq,pred_seq,non_nan_mask,non_nan_indices,frame_seq #valid_mask,valid_mask_indices,
 
                         #torch.cuda.empty_cache() #Release unsued GPU cache
 
@@ -424,16 +449,19 @@ class ModelTrainer(nn.Module):
                     #We remove sequence in batch if entire pose sequence is zero
                     valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
                     if valid_mask.sum()==0:
+                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
+                        del valid_mask
+                        #torch.cuda.empty_cache()
                         continue
 
-                    #We only use valid sequences in batch
-                    us_seq=us_seq[valid_mask,:,:,:,:]
-                    pose_tensor=pose_tensor[valid_mask,:,:]
-                    force_tensor=force_tensor[valid_mask,:,:]
-                    imu_tensor=imu_tensor[valid_mask,:,:]
-                    pad_mask=pad_mask[valid_mask,:,]
-                    valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                    plane_names=[plane_names[i] for i in valid_mask_indices]
+                    # #We only use valid sequences in batch
+                    # us_seq=us_seq[valid_mask,:,:,:,:]
+                    # pose_tensor=pose_tensor[valid_mask,:,:]
+                    # force_tensor=force_tensor[valid_mask,:,:]
+                    # imu_tensor=imu_tensor[valid_mask,:,:]
+                    # pad_mask=pad_mask[valid_mask,:,]
+                    # valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                    # plane_names=[plane_names[i] for i in valid_mask_indices]
 
                     signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
                     target=pose_tensor[:,-1:,:] #Preserve sequence dimenion, (B,1,7), change this later if doing many-to-many
@@ -450,18 +478,21 @@ class ModelTrainer(nn.Module):
                         pred_seq,aux_output,_=self.model(us_seq,pose_seq,pose_seq,pad_mask,seq_slice) #Output is the predicted sequence and the auxiliary output
                         pred=pred_seq[:,-1:,:]
 
-                        # non_nan_mask=~torch.isnan(pred).all(dim=(1,2)) #Checks for NaN values across all sequences, shape (B,)
-                        # non_nan_mask&=~torch.isnan(target).all(dim=(1,2)) #Also checks that target is not nan
+                        non_nan_mask=~torch.isnan(pred).all(dim=(1,2)) #Checks for NaN values across all sequences, shape (B,)
+                        non_nan_mask&=~torch.isnan(target).all(dim=(1,2)) #Also checks that target is not nan
 
-                        # #Skip this batch if all sequences are NaNs
-                        # if non_nan_mask.sum()==0:
-                        #     continue
-                        # pred=pred[non_nan_mask,:,:]
-                        # target=target[non_nan_mask,:,:]
-                        # aux_output=aux_output[non_nan_mask,:,:,:]
-                        # us_seq=us_seq[non_nan_mask,:,:,:,:]
-                        # non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                        # plane_names=[plane_names[i] for i in non_nan_indices]
+                        #Skip this batch if all sequences are NaNs
+                        if non_nan_mask.sum()==0:
+                            del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
+                            del pose_seq,pred_seq,aux_output,pred,signal_seq,target,non_nan_mask #valid_mask
+                            #torch.cuda.empty_cache()
+                            continue
+                        pred=pred[non_nan_mask,:,:]
+                        target=target[non_nan_mask,:,:]
+                        aux_output=aux_output[non_nan_mask,:,:,:]
+                        us_seq=us_seq[non_nan_mask,:,:,:,:]
+                        non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                        plane_names=[plane_names[i] for i in non_nan_indices]
 
                     #Unormalize the translation
                     unormalized_translation_pred=test_loader.dataset.unormalizeTranslationOnGPU(pred[:,:,4:],plane_names,device=device) 
@@ -483,10 +514,10 @@ class ModelTrainer(nn.Module):
                     test_total+=1                    
 
                     if model_type=='ALIGN':
-                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
+                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
                         del signal_seq,target,pred,hidden,memory
                     elif model_type=='PROBENET':
-                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask
+                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
                         del signal_seq,target,pred,aux_output
 
                     #torch.cuda.empty_cache() #Release unsued GPU cache

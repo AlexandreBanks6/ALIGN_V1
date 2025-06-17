@@ -11,9 +11,26 @@ import torch
 import torch.nn as nn
 import math
 from pathlib import Path
+import torch.nn.functional as F
+
 
 __all__ = ['mobilenetv2']
 
+class SafeBatchNorm2d(nn.BatchNorm2d):
+    def forward(self, input):
+        if input.size(0) == 1 and self.training:
+            return F.batch_norm(
+                input, 
+                running_mean=self.running_mean,
+                running_var=self.running_var,
+                weight=self.weight,
+                bias=self.bias,
+                training=False,  # prevent update
+                momentum=0.0,    # no update
+                eps=self.eps,
+            )
+        else:
+            return super().forward(input)
 
 def _make_divisible(v, divisor, min_value=None):
     """
@@ -38,7 +55,7 @@ def _make_divisible(v, divisor, min_value=None):
 def conv_3x3_bn(inp, oup, stride, bn_momentum=0.1):
     return nn.Sequential(
         nn.Conv2d(inp, oup, 3, stride, 1, bias=False),
-        nn.BatchNorm2d(oup, momentum=bn_momentum),
+        SafeBatchNorm2d(oup, momentum=bn_momentum),
         nn.ReLU6(inplace=True)
     )
 
@@ -46,7 +63,7 @@ def conv_3x3_bn(inp, oup, stride, bn_momentum=0.1):
 def conv_1x1_bn(inp, oup, bn_momentum=0.1):
     return nn.Sequential(
         nn.Conv2d(inp, oup, 1, 1, 0, bias=False),
-        nn.BatchNorm2d(oup, momentum=bn_momentum),
+        SafeBatchNorm2d(oup, momentum=bn_momentum),
         nn.ReLU6(inplace=True)
     )
 
@@ -63,32 +80,33 @@ class InvertedResidual(nn.Module):
             self.conv = nn.Sequential(
                 # dw
                 nn.Conv2d(hidden_dim, hidden_dim, 3, stride, 1, groups=hidden_dim, bias=False),
-                nn.BatchNorm2d(hidden_dim, momentum=bn_momentum),
+                SafeBatchNorm2d(hidden_dim, momentum=bn_momentum),
                 nn.ReLU6(inplace=True),
                 # pw-linear
                 nn.Conv2d(hidden_dim, oup, 1, 1, 0, bias=False),
-                nn.BatchNorm2d(oup, momentum=bn_momentum),
+                SafeBatchNorm2d(oup, momentum=bn_momentum),
             )
         else:
             self.conv = nn.Sequential(
                 # pw
                 nn.Conv2d(inp, hidden_dim, 1, 1, 0, bias=False),
-                nn.BatchNorm2d(hidden_dim, momentum=bn_momentum),
+                SafeBatchNorm2d(hidden_dim, momentum=bn_momentum),
                 nn.ReLU6(inplace=True),
                 # dw
                 nn.Conv2d(hidden_dim, hidden_dim, 3, stride, 1, groups=hidden_dim, bias=False),
-                nn.BatchNorm2d(hidden_dim, momentum=bn_momentum),
+                SafeBatchNorm2d(hidden_dim, momentum=bn_momentum),
                 nn.ReLU6(inplace=True),
                 # pw-linear
                 nn.Conv2d(hidden_dim, oup, 1, 1, 0, bias=False),
-                nn.BatchNorm2d(oup, momentum=bn_momentum),
+                SafeBatchNorm2d(oup, momentum=bn_momentum),
             )
 
     def forward(self, x):
-        if self.identity:
-            return x + self.conv(x)
+        out=self.conv(x)
+        if self.identity and x.shape==out.shape:
+            return x + out
         else:
-            return self.conv(x)
+            return out
 
 
 class MobileNetV2(nn.Module):
@@ -156,7 +174,7 @@ class MobileNetV2(nn.Module):
             #     self.features[0][1].reset_running_stats()
             #     self.features[0][1].reset_parameters()
             for module in self.modules():
-                if isinstance(module, nn.BatchNorm2d):
+                if isinstance(module, SafeBatchNorm2d):
                     module.reset_running_stats()
 
             self._initialize_weights(self.conv)
@@ -182,7 +200,7 @@ class MobileNetV2(nn.Module):
                 m.weight.data.normal_(0, math.sqrt(2. / n))
                 if m.bias is not None:
                     m.bias.data.zero_()
-            elif isinstance(m, nn.BatchNorm2d):
+            elif isinstance(m, SafeBatchNorm2d):
                 m.reset_parameters()
             elif isinstance(m, nn.Linear):
                 m.weight.data.normal_(0, 0.01)

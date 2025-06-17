@@ -401,7 +401,8 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
 
         self.pre_rnn = nn.Sequential(*[
             nn.Linear(rnn_input_channels, rnn_hidden_size, bias=False),
-            nn.BatchNorm1d(rnn_hidden_size, momentum=bn_momentum),
+            nn.BatchNorm1d(rnn_hidden_size, momentum=bn_momentum), #=> replaced batch normalization with instance norm because we are training on small batch size
+            #nn.InstanceNorm1d(rnn_hidden_size,momentum=bn_momentum),
             nn.ReLU6(inplace=True),
         ])
         rnn_input_channels = rnn_hidden_size
@@ -425,6 +426,7 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
             self.post_rot_rnn = nn.Sequential(*[
                 nn.Linear(rnn_hidden_size, rnn_hidden_size, bias=False),
                 nn.BatchNorm1d(rnn_hidden_size, momentum=bn_momentum),
+                #nn.InstanceNorm1d(rnn_hidden_size,momentum=bn_momentum),
                 nn.ReLU6(inplace=True),
                 nn.Linear(rnn_hidden_size, 7), #Changed to 7 because we are estimating rotation & translation
             ])
@@ -454,6 +456,7 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
         self.post_rnn = nn.Sequential(*[
             nn.Linear(rnn_hidden_size, rnn_hidden_size, bias=False),
             nn.BatchNorm1d(rnn_hidden_size, momentum=bn_momentum),
+            #nn.InstanceNorm1d(rnn_hidden_size,momentum=bn_momentum),
             nn.ReLU6(inplace=True),
             nn.Linear(rnn_hidden_size, 7), 
         ])  ############Modified fc layer to have 7-element output################
@@ -465,7 +468,7 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
         
         ##########Modified this biasing term to have 7-parameters#############
         self.no_pose = nn.Parameter(
-            torch.tensor([self.quat_sf, 0, 0, 0, 0, 0, 0], dtype=torch.float32),requires_grad=False)
+            torch.tensor([0, 0, 0, 0, 0, 0, 0], dtype=torch.float32),requires_grad=False)
         
         with torch.no_grad():
             self.post_rnn[-1].bias.zero_()
@@ -536,10 +539,11 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
         for t, img in enumerate(torch.unbind(x, dim=1)): #Loops for each sequence across all batches (not sure why they do it this way, but original Droste code)
             
             #####Handle cases when we haze all zeros in input images (the instances in the pad_mask which are zero because of front padding)
-            valid_mask=pad_mask[:,t] #Gets the pad mask for this sequence
+            valid_mask=pad_mask[:,t].bool() #Gets the pad mask for this sequence
+            img_valid=img[valid_mask] #Only get the valid images in this batch for this sequence
 
             #If all the values in the pad mask are zero, we continue
-            if not valid_mask.any():
+            if not valid_mask.any() or valid_mask.sum()<2 or img_valid.shape[0]<2:
                 #We just append zeros to the im_feat_seq and the dist_seq_pred
                 if self.pretrain == 3:
                     dist_seq_pred.append(torch.zeros(x.size(0), self.cnn.out_channels, device=x.device))
@@ -554,14 +558,25 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
                 im_feat_seq.append(torch.zeros(x.size(0), self.pre_rnn[0].out_features, device=x.device))
 
                 continue
-
-                
-            img_valid=img[valid_mask] #Only get the valid images in this batch for this sequence
+            
+            
             #img is shape (B,1,H,W)
-            im_feat = self.cnn(img_valid) #im_feat is shape (B,640,6,6)
+            if img_valid.shape[0] == 1:
+                self.cnn.eval()  # Switch to eval mode for this call
+                self.post_cnn.eval()
+                im_feat = self.cnn(img_valid) #im_feat is shape (B,640,6,6)
+                im_feat = self.post_cnn(im_feat) #im_feat is shape (B,1920,1,1)
+                self.post_cnn.train()
+                self.cnn.train()
+            else:
+                # print('img_valid.shape: '+str(img_valid.shape))
+                # print('img_valid.device: '+str(img_valid.device))
+                # print('img_valid.dtype: '+str(img_valid.dtype))
+                im_feat = self.cnn(img_valid)
+                im_feat = self.post_cnn(im_feat)
 
             # im_feat = self.cnn(img.expand(-1, 3, -1, -1))
-            im_feat = self.post_cnn(im_feat) #im_feat is shape (B,1920,1,1)
+            
             im_feat = im_feat.view(im_feat.size(0), -1) #im_feat is shape (B,1920)
 
             #Create a feature vector of size (B,features) with zeros for the batches for this image that were invalid
@@ -589,8 +604,13 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
 
             if not rot_seq_input and not self.est_rot:
                 continue
-
-            im_feat_prernn = self.pre_rnn(feat_out)
+            
+            if feat_out.shape[0] == 1:
+                self.pre_rnn.eval()
+                im_feat_prernn = self.pre_rnn(feat_out)
+                self.pre_rnn.train()
+            else:
+                im_feat_prernn = self.pre_rnn(feat_out)
 
             im_feat_seq.append(im_feat_prernn)
 
@@ -650,10 +670,16 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
 
             rot_seq_est = torch.flip(rnn_result,[1])[..., 0, 0] #(B,seq_len,num_features)
             #print("rnn_resurot_seq_estlt.shape"+str(rot_seq_est.shape))
-
-            rot_seq_est = torch.stack(
-                [self.post_rot_rnn(rot_est)
-                 for rot_est in torch.unbind(rot_seq_est, dim=1)], dim=1)
+            if rot_seq_est.shape[0]==1:
+                self.post_rot_rnn.eval()
+                rot_seq_est = torch.stack(
+                    [self.post_rot_rnn(rot_est)
+                    for rot_est in torch.unbind(rot_seq_est, dim=1)], dim=1)
+                self.post_rot_rnn.train()
+            else:
+                rot_seq_est = torch.stack(
+                    [self.post_rot_rnn(rot_est)
+                    for rot_est in torch.unbind(rot_seq_est, dim=1)], dim=1)
             rot_seq_est += self.no_pose.expand((*x.shape[:2], -1)).contiguous()
 
             if not rot_seq_input:
@@ -707,7 +733,7 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
                 else:
                     raise ValueError(f"Unknown est_rot {self.est_rot}.")
 
-        #rot_seq[:, :, 1:4] *= 1e3 ##########Scale only rotation part#############
+        rot_seq[:, :, 1:4] *= 1e3 ##########Scale only rotation part#############
 
         #print("im_feat_seq"+str(im_feat_seq))
         #print("rot_seq"+str(rot_seq))
@@ -718,17 +744,28 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
                 (im_feat_seq, q_seq), dim=2)
         
         im_feat_seq_input=im_feat_seq.unsqueeze(3).unsqueeze(4)
-
+        if im_feat_seq.shape[0]==1:
+            self.post_rnn.eval()
+            self.rnn.eval()
         #im_feat_seq_forrnn,sort_idx,_,_=flipAndPack(im_feat_seq_input,pad_mask,flip_dim=1) #Handles zero padding at front of sequences => Leave out for now, doesn't seem to handle packing
-        im_feat_seq, _ = self.rnn(im_feat_seq_input)
+            im_feat_seq, _ = self.rnn(im_feat_seq_input)
         #print("im_feat_seq rnn"+str(im_feat_seq))
         #im_feat_seq,_,_=unpackAndUnflip(im_feat_seq_packed,seq_len,sort_idx,flip_dim=1) #Unpacks and re-pads
 
-        im_feat_seq = im_feat_seq[..., 0, 0]
-
-        rot_seq_pred = torch.stack(
-            [self.post_rnn(im_feat)
-             for im_feat in torch.unbind(im_feat_seq, dim=1)], dim=1)
+            im_feat_seq = im_feat_seq[..., 0, 0]
+        
+            
+            rot_seq_pred = torch.stack(
+                [self.post_rnn(im_feat)
+                for im_feat in torch.unbind(im_feat_seq, dim=1)], dim=1)
+            self.post_rnn.train()
+            self.rnn.train()
+        else:
+            im_feat_seq, _ = self.rnn(im_feat_seq_input)
+            im_feat_seq = im_feat_seq[..., 0, 0]
+            rot_seq_pred = torch.stack(
+                [self.post_rnn(im_feat)
+                for im_feat in torch.unbind(im_feat_seq, dim=1)], dim=1)
 
         # rot_seq_pred += rot_seq
         #rot_seq_pred += self.no_pose.expand((*x.shape[:2], -1)).contiguous() #=>Don't actually need this 
