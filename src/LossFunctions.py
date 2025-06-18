@@ -19,15 +19,18 @@ import utils
 class AngleErrDistNormLoss(nn.Module):
     #Simple loss function L=(2/pi)*acos(q_target^-1*q_pred)+||T_target-T_pred||
     #Where ||.|| is the L2 norm
-    def __init__(self,alpha,beta,gamma,delta,verbose=False):
+    def __init__(self,alpha,beta,gamma,delta,teacher_class_weights,theta=0.0,is_aux_loss=False,verbose=False):
         super().__init__()
         self.alpha=alpha #angular error loss weight
         self.beta=beta #quaternion cosine similarity loss weight
         self.gamma=gamma #norm loss (ensures quaternion is norm=1) weight
         self.delta=delta #translation norm weight
+        self.theta=theta #auxiliary loss weight
+        self.teacher_class_weights=teacher_class_weights
         self.verbose=verbose
+        self.is_aux_loss=is_aux_loss
 
-    def forward(self,pred,target):
+    def forward(self,pred,target,img_features,teacher_output):
         #Input pred & target are dimenion (B,1,7) for many-to-one or (B,T,7) for many-to-many
         #This loss function generalizes for both cases
         #Extract quaternion and translation components
@@ -61,15 +64,25 @@ class AngleErrDistNormLoss(nn.Module):
         trans_loss=torch.norm(trans_diff,dim=2,p=2) #Size (B,T)
         trans_loss=self.delta*trans_loss.mean() #Mean across all batches and sequences
 
+        #######Auxiliary Loss (loss between img_features from model feature extractor and teacher features from SonoNet)#######
+        #both img_features and teacher_output are (B,1,14) for many-to-one or (B,T,14) for many-to-many
+        aux_loss=0.0
+        if self.is_aux_loss:
+            img_features=F.log_softmax(img_features,-1) #Passes the output through a log(softmax()) layer => size (B,seq_len,1,14)
+            #aux_output=torch.clamp(aux_output,-100.0,100.0) #Clamp softmax output to ensure numbers aren't too large
+            img_features=img_features.view(img_features.shape[0]*img_features.shape[1],img_features.shape[2],img_features.shape[3]) #=> size (B*seq_len,1,14)
+            aux_loss=-1*self.theta*(self.teacher_class_weights*teacher_output*img_features).sum(-1) #Sums along final dimenion
+            aux_loss=aux_loss.mean(1).mean(0) #Takes mean along each dimension => gives a scalar
 
         if self.verbose:
             print('ang_loss '+str(ang_loss))
             #print('cos_sim_loss '+str(cos_sim_loss))
             print('norm_loss '+str(norm_loss))
             print('trans_loss '+str(trans_loss))
+            print('aux_loss '+str(aux_loss))
         
         #Compute total loss:
-        total_loss=ang_loss+norm_loss+trans_loss #+cos_sim_loss
+        total_loss=ang_loss+norm_loss+trans_loss+aux_loss #+cos_sim_loss
         return total_loss
     
 class ProbeNetLoss(nn.Module):

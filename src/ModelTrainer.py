@@ -52,7 +52,7 @@ class ModelTrainer(nn.Module):
 
         #####Handles different models
         self.model_type=model_type
-        if self.model_type=='PROBENET':
+        if self.model_type=='PROBENET' or self.model_type=='ALIGN_AUX':
             #We need to load in SONONET for the auxiliary loss
             self.teacher_model=SonoNet('SN64') #This predicts the class probabilities of different standard planes and we use for auxiliary loss
             self.teacher_model.to(self.device)
@@ -130,6 +130,25 @@ class ModelTrainer(nn.Module):
             quat_diff_deg=quat_diff_deg.mean()
             trans_norm=trans_norm.mean()
         return quat_diff_deg,trans_norm
+    
+    def getSononetSPPredictions(self,us_seq):
+        with torch.no_grad(): #Computes the output of sononet to find auxiliary loss
+            img_dim=self.train_loader.dataset.us_framesize #Dimensions of input frames
+            frame_seq=us_seq.contiguous().view(-1,img_dim[0]*img_dim[1])
+            frame_seq = 255. * (frame_seq - frame_seq.mean(1, keepdim=True))/frame_seq.std(1, keepdim=True)
+            #frame_seq=255.*frame_seq #For now we unormalize by multiplying by 255, line above is what was in Droste 
+            frame_seq = frame_seq.view(-1, 1, img_dim[0], img_dim[1])
+            # teacher_output = self.teacher(frame_seq_)[0]
+            teacher_output = []
+            for frame in frame_seq.unbind(0): #Loops for all frames in batch*sequences
+                this_output = self.teacher_model(frame.unsqueeze(0))[0] #Makes predictions and gets the feature output
+                teacher_output.append(this_output)
+            teacher_output = torch.cat(teacher_output, dim=0)
+            teacher_output = F.softmax(teacher_output, dim=1) #Passes through softmax
+            # teacher_preds += teacher_output.sum(0).cpu()
+            teacher_output = teacher_output.view(
+                *frame_seq.shape[:2], -1)
+        return teacher_output
 
     def trainWithSeqSlices(self):
         pbar=trange(self.start_epoch,self.num_epochs,leave=False,desc="Epoch")
@@ -160,6 +179,7 @@ class ModelTrainer(nn.Module):
                     plane_names=data['plane_name'] #Don't cast the plane names to the GPU, just need it for unormalization to get correct stats to use
                     participant_name=data['participant_name']
                     print(participant_name)
+
                     #We remove sequence in batch if entire pose sequence is zero
                     valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
                     if (~valid_mask).sum()>0: #Skip batches smaller than 2 because batchnorm doesn't work
@@ -169,14 +189,14 @@ class ModelTrainer(nn.Module):
 
                         continue
 
-                    # #We only use valid sequences in batch
-                    # us_seq=us_seq[valid_mask,:,:,:,:]
-                    # pose_tensor=pose_tensor[valid_mask,:,:]
-                    # force_tensor=force_tensor[valid_mask,:,:]
-                    # imu_tensor=imu_tensor[valid_mask,:,:]
-                    # pad_mask=pad_mask[valid_mask,:,]
-                    # valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                    # plane_names=[plane_names[i] for i in valid_mask_indices]
+                    #We only use valid sequences in batch
+                    us_seq=us_seq[valid_mask,:,:,:,:]
+                    pose_tensor=pose_tensor[valid_mask,:,:]
+                    force_tensor=force_tensor[valid_mask,:,:]
+                    imu_tensor=imu_tensor[valid_mask,:,:]
+                    pad_mask=pad_mask[valid_mask,:,]
+                    valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                    plane_names=[plane_names[i] for i in valid_mask_indices]
 
                     signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
                     target=pose_tensor[:,-1:,:]
@@ -186,23 +206,35 @@ class ModelTrainer(nn.Module):
                     if self.model_type=='ALIGN':
                         hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
                         memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
-                        pred,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                        pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                         loss=self.loss_fun(pred,target)
+                    elif self.model_type=='ALIGN_AUX':
+                        hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
+                        memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
+                        pred,_,_,img_features=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                        
+                        #######Gets the teacher output for auxiliary loss
+                        teacher_output=self.getSononetSPPredictions(us_seq)
+                        loss=self.loss_fun(pred,target,img_features,teacher_output)
+
                     elif self.model_type=='PROBENET':
                         print('Entered Model Evaluation')
                         pose_seq=signal_seq[:,:,:7]
                         pred_seq,aux_output,_=self.model(us_seq,pose_seq,pose_seq,pad_mask,seq_slice) #Output is the predicted sequence and the auxiliary output                        
                         pred=pred_seq[:,-1:,:]
 
+                        #Filter if prediction results are all nans
                         non_nan_mask=~torch.isnan(pred).all(dim=(1,2)) #Checks for NaN values across all sequences, shape (B,)
                         non_nan_mask&=~torch.isnan(target).all(dim=(1,2)) #Also checks that target is not nan
-                        #Skip this batch if all sequences are NaNs
+                        
+                        ############Handle NaN's in the prediction#############
                         if (~non_nan_mask).sum()>0:
                             print('All NaNs')
                             del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
                             del pose_seq,pred_seq,aux_output,pred,signal_seq,target,non_nan_mask #valid_mask
                             #torch.cuda.empty_cache()
                             continue
+
                         pred=pred[non_nan_mask,:,:]
                         target=target[non_nan_mask,:,:]
                         aux_output=aux_output[non_nan_mask,:,:,:]
@@ -210,22 +242,7 @@ class ModelTrainer(nn.Module):
                         non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
                         plane_names=[plane_names[i] for i in non_nan_indices]
 
-                        with torch.no_grad(): #Computes the output of sononet to find auxiliary loss
-                            img_dim=self.train_loader.dataset.us_framesize #Dimensions of input frames
-                            frame_seq=us_seq.contiguous().view(-1,img_dim[0]*img_dim[1])
-                            frame_seq = 255. * (frame_seq - frame_seq.mean(1, keepdim=True))/frame_seq.std(1, keepdim=True)
-                            #frame_seq=255.*frame_seq #For now we unormalize by multiplying by 255, line above is what was in Droste 
-                            frame_seq = frame_seq.view(-1, 1, img_dim[0], img_dim[1])
-                            # teacher_output = self.teacher(frame_seq_)[0]
-                            teacher_output = []
-                            for frame in frame_seq.unbind(0): #Loops for all frames in batch*sequences
-                                this_output = self.teacher_model(frame.unsqueeze(0))[0] #Makes predictions and gets the feature output
-                                teacher_output.append(this_output)
-                            teacher_output = torch.cat(teacher_output, dim=0)
-                            teacher_output = F.softmax(teacher_output, dim=1) #Passes through softmax
-                            # teacher_preds += teacher_output.sum(0).cpu()
-                            teacher_output = teacher_output.view(
-                                *frame_seq.shape[:2], -1)
+                        teacher_output=self.getSononetSPPredictions(us_seq)
 
                         loss=self.loss_fun(pred,target,aux_output,teacher_output)
 
@@ -236,6 +253,8 @@ class ModelTrainer(nn.Module):
                         self.optimizer.zero_grad()
                         loss.backward()
                         self.optimizer.step()
+
+                    
                     if self.verbose:
                         #Log GPU memory usage
                         allocated = torch.cuda.memory_allocated(self.device) / 1024**2  # In MB
@@ -251,6 +270,11 @@ class ModelTrainer(nn.Module):
                     if self.model_type=='ALIGN':
                         pred=pred.detach() 
                         target=target.detach()
+                    elif self.model_type=='ALIGN_AUX':
+                        pred=pred.detach() 
+                        target=target.detach()
+                        img_features=img_features.detach()
+                        teacher_output=teacher_output.detach()
                     elif self.model_type=='PROBENET':
                         pred=pred.detach() 
                         target=target.detach()
@@ -271,6 +295,9 @@ class ModelTrainer(nn.Module):
                     if self.model_type=='ALIGN':
                         del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
                         del signal_seq,target,pred,hidden,memory
+                    elif self.model_type=='ALIGN_AUX':
+                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
+                        del signal_seq,target,pred,hidden,memory,img_features,teacher_output
                     elif self.model_type=='PROBENET':
                         del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
                         del signal_seq,target,pred,aux_output,teacher_output
@@ -311,14 +338,14 @@ class ModelTrainer(nn.Module):
                             #torch.cuda.empty_cache()
                             continue
 
-                        # #We only use valid sequences in batch
-                        # us_seq=us_seq[valid_mask,:,:,:,:]
-                        # pose_tensor=pose_tensor[valid_mask,:,:]
-                        # force_tensor=force_tensor[valid_mask,:,:]
-                        # imu_tensor=imu_tensor[valid_mask,:,:]
-                        # pad_mask=pad_mask[valid_mask,:,]
-                        # valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                        # plane_names=[plane_names[i] for i in valid_mask_indices]
+                        #We only use valid sequences in batch
+                        us_seq=us_seq[valid_mask,:,:,:,:]
+                        pose_tensor=pose_tensor[valid_mask,:,:]
+                        force_tensor=force_tensor[valid_mask,:,:]
+                        imu_tensor=imu_tensor[valid_mask,:,:]
+                        pad_mask=pad_mask[valid_mask,:,]
+                        valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                        plane_names=[plane_names[i] for i in valid_mask_indices]
 
                         signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
                         target=pose_tensor[:,-1:,:] #Preserve sequence dimenion, (B,1,7), change this later if doing many-to-many
@@ -326,8 +353,16 @@ class ModelTrainer(nn.Module):
                         if self.model_type=='ALIGN':
                             hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
                             memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
-                            pred,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                            pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                             loss=self.loss_fun(pred,target)
+                        elif self.model_type=='ALIGN_AUX':
+                            hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
+                            memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
+                            pred,_,_,img_features=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                            
+                            #######Gets the teacher output for auxiliary loss
+                            teacher_output=self.getSononetSPPredictions(us_seq)
+                            loss=self.loss_fun(pred,target,img_features,teacher_output)
                         elif self.model_type=='PROBENET':
                             pose_seq=signal_seq[:,:,:7]
                             pred_seq,aux_output,_=self.model(us_seq,pose_seq,pose_seq,pad_mask,seq_slice) #Output is the predicted sequence and the auxiliary output
@@ -342,6 +377,7 @@ class ModelTrainer(nn.Module):
                                 del pose_seq,pred_seq,aux_output,pred,signal_seq,target,non_nan_mask #valid_mask
                                 #torch.cuda.empty_cache()
                                 continue
+
                             pred=pred[non_nan_mask,:,:]
                             target=target[non_nan_mask,:,:]
                             aux_output=aux_output[non_nan_mask,:,:,:]
@@ -349,22 +385,7 @@ class ModelTrainer(nn.Module):
                             non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
                             plane_names=[plane_names[i] for i in non_nan_indices]
 
-                            with torch.no_grad(): #Computes the output of sononet to find auxiliary loss
-                                img_dim=self.train_loader.dataset.us_framesize #Dimensions of input frames
-                                frame_seq=us_seq.contiguous().view(-1,img_dim[0]*img_dim[1])
-                                frame_seq = 255. * (frame_seq - frame_seq.mean(1, keepdim=True))/frame_seq.std(1, keepdim=True)
-                                #frame_seq=255.*frame_seq #For now we unormalize by multiplying by 255, line above is what was in Droste 
-                                frame_seq = frame_seq.view(-1, 1, img_dim[0], img_dim[1])
-                                # teacher_output = self.teacher(frame_seq_)[0]
-                                teacher_output = []
-                                for frame in frame_seq.unbind(0): #Loops for all frames in batch*sequences
-                                    this_output = self.teacher_model(frame.unsqueeze(0))[0] #Makes predictions and gets the feature output
-                                    teacher_output.append(this_output)
-                                teacher_output = torch.cat(teacher_output, dim=0)
-                                teacher_output = F.softmax(teacher_output, dim=1) #Passes through softmax
-                                # teacher_preds += teacher_output.sum(0).cpu()
-                                teacher_output = teacher_output.view(
-                                    *frame_seq.shape[:2], -1)
+                            teacher_output=self.getSononetSPPredictions(us_seq)
 
                             loss=self.loss_fun(pred,target,aux_output,teacher_output)
 
@@ -386,6 +407,11 @@ class ModelTrainer(nn.Module):
                         if self.model_type=='ALIGN':
                             del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
                             del signal_seq,target,pred,hidden,memory
+                        elif self.model_type=='ALIGN_AUX':
+                            pred=pred.detach() 
+                            target=target.detach()
+                            img_features=img_features.detach()
+                            teacher_output=teacher_output.detach()
                         elif self.model_type=='PROBENET':
                             del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
                             del signal_seq,target,pred,aux_output,teacher_output
@@ -454,14 +480,14 @@ class ModelTrainer(nn.Module):
                         #torch.cuda.empty_cache()
                         continue
 
-                    # #We only use valid sequences in batch
-                    # us_seq=us_seq[valid_mask,:,:,:,:]
-                    # pose_tensor=pose_tensor[valid_mask,:,:]
-                    # force_tensor=force_tensor[valid_mask,:,:]
-                    # imu_tensor=imu_tensor[valid_mask,:,:]
-                    # pad_mask=pad_mask[valid_mask,:,]
-                    # valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                    # plane_names=[plane_names[i] for i in valid_mask_indices]
+                    #We only use valid sequences in batch
+                    us_seq=us_seq[valid_mask,:,:,:,:]
+                    pose_tensor=pose_tensor[valid_mask,:,:]
+                    force_tensor=force_tensor[valid_mask,:,:]
+                    imu_tensor=imu_tensor[valid_mask,:,:]
+                    pad_mask=pad_mask[valid_mask,:,]
+                    valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                    plane_names=[plane_names[i] for i in valid_mask_indices]
 
                     signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
                     target=pose_tensor[:,-1:,:] #Preserve sequence dimenion, (B,1,7), change this later if doing many-to-many
@@ -472,7 +498,12 @@ class ModelTrainer(nn.Module):
                     if model_type=='ALIGN':
                         hidden=torch.zeros(model.lstm_layers,us_seq.shape[0],model.lstm_hiddensize,device=device)
                         memory=torch.zeros(model.lstm_layers,us_seq.shape[0],model.lstm_hiddensize,device=device)
-                        pred,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                        pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                    elif self.model_type=='ALIGN_AUX':
+                        hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
+                        memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
+                        pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                        
                     elif model_type=='PROBENET':
                         pose_seq=signal_seq[:,:,:7]
                         pred_seq,aux_output,_=self.model(us_seq,pose_seq,pose_seq,pad_mask,seq_slice) #Output is the predicted sequence and the auxiliary output
@@ -513,7 +544,7 @@ class ModelTrainer(nn.Module):
                     test_trans_acc+=trans_acc
                     test_total+=1                    
 
-                    if model_type=='ALIGN':
+                    if model_type=='ALIGN' or model_type=='ALIGN_AUX':
                         del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
                         del signal_seq,target,pred,hidden,memory
                     elif model_type=='PROBENET':

@@ -245,7 +245,7 @@ class ALIGNLSTM(nn.Module):
         input_signal: (B,seq_len,N) where N is the # of input modality signals
         pad_mask: (B,seq_len) 0 where padding has been added (input sequences are front padded) 1 elsewhere
         '''
-
+        img_features=None #Initializes for auxiliary loss
         if self.modalities['imfeatures']==True:
              #Re-shape the image tensor so it can be accepted by the feature_extractor
              B,T,C,H,W=input_image.shape
@@ -289,7 +289,7 @@ class ALIGNLSTM(nn.Module):
             x = torch.cat((quat_normalized, x[:,:,4:]), dim=2)
 
 
-        return x,hidden_out,mem_out
+        return x,hidden_out,mem_out,img_features
     
 
 
