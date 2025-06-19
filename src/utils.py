@@ -354,7 +354,7 @@ def plotTrainingLoss(training_logger,save_file=None,seq_cunk_conversion=None): #
     for i, (seq_slice, losses) in enumerate(sorted(loss_dict.items())):
         axs[i].plot(losses)
         if seq_cunk_conversion is not None:
-            axs[i].set_title(f"Loss vs. Seq Slice: {seq_slice/seq_cunk_conversion} (s)")
+            axs[i].set_title(f"Loss vs. Seq Slice: {float(seq_slice)/seq_cunk_conversion} (s)")
         else:
             axs[i].set_title(f"Loss vs. Seq Slice: {seq_slice} (samples)")
         axs[i].set_xlabel("Epoch x Batch")
@@ -371,6 +371,7 @@ def plotTrainingLoss(training_logger,save_file=None,seq_cunk_conversion=None): #
 
 
 def plotTrainValidAccuracies(training_logger, valid_logger,signal_type='quat_acc',save_file=None,trans_units='cm',seq_cunk_conversion=None): #Plots training and validation accuracies on same plots against epochs, with different plots for difference seq_slices
+    
     train_dict = training_logger[signal_type]
     valid_dict = valid_logger[signal_type]
     num_slices = len(train_dict)
@@ -380,8 +381,10 @@ def plotTrainValidAccuracies(training_logger, valid_logger,signal_type='quat_acc
     fig, axs = plt.subplots(nrows, ncols)
     fig.set_size_inches(18.5, 10.5)
     axs = axs.flatten()
-
+    
     for i, seq_slice in enumerate(sorted(train_dict.keys())):
+        if (seq_slice not in train_dict) or (seq_slice not in valid_dict):
+            continue
         train_acc = train_dict[seq_slice]
         valid_acc = valid_dict[seq_slice]
         if signal_type=='trans_acc' and trans_units=='cm':
@@ -397,7 +400,8 @@ def plotTrainValidAccuracies(training_logger, valid_logger,signal_type='quat_acc
             signal_title="Quaternion Error"
 
         if seq_cunk_conversion is not None:
-            axs[i].set_title(signal_title+f" vs Seq Slice: {seq_slice/seq_cunk_conversion} (s)")
+            print(type(seq_cunk_conversion))
+            axs[i].set_title(signal_title+f" vs Seq Slice: {float(seq_slice)/seq_cunk_conversion} (s)")
         else:
             axs[i].set_title(signal_title+f" vs Seq Slice: {seq_slice} (samples)")
 
@@ -470,9 +474,9 @@ def computeTestStats(test_logger,save_file=None,trans_units='cm'):
     if trans_units=='cm':
         #Convert from m to cm
         trans_errs=[[val*100 for val in sublist] for sublist in trans_errs]
-
-    quat_errs=np.array(quat_errs[0],dtype='float32')
-    trans_errs=np.array(trans_errs[0],dtype='float32')
+    print(quat_errs)
+    quat_errs=np.array(quat_errs,dtype='float32')
+    trans_errs=np.array(trans_errs,dtype='float32')
 
     quat_err_avg=float(np.mean(quat_errs))
     quat_err_std=float(np.std(quat_errs))

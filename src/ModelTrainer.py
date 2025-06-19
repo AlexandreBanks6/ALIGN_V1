@@ -144,7 +144,9 @@ class ModelTrainer(nn.Module):
                 this_output = self.teacher_model(frame.unsqueeze(0))[0] #Makes predictions and gets the feature output
                 teacher_output.append(this_output)
             teacher_output = torch.cat(teacher_output, dim=0)
+            #print('teacher_output 1: '+str(teacher_output))
             teacher_output = F.softmax(teacher_output, dim=1) #Passes through softmax
+            #print('teacher_output 2: '+str(teacher_output))
             # teacher_preds += teacher_output.sum(0).cpu()
             teacher_output = teacher_output.view(
                 *frame_seq.shape[:2], -1)
@@ -158,7 +160,7 @@ class ModelTrainer(nn.Module):
             self.model.train() #Sets model to training mode
 
             #Gets a random permutation of the sequence slices and we loop through each per epoch
-            seq_slices=list(range(4*self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk))
+            seq_slices=list(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk))
             #seq_slices=list(range(self.seq_chunk-2*(self.seq_chunk+1),self.seq_len-self.seq_chunk+1,self.seq_chunk)) => for testing only
             random.shuffle(seq_slices) #Randomly shuffles the sequence slices that we loop through
 
@@ -177,12 +179,12 @@ class ModelTrainer(nn.Module):
                     imu_tensor=data['imu'][:, :seq_slice,:].to(self.device, non_blocking=True)
                     pad_mask=data['pad_mask'][:, :seq_slice].to(self.device, non_blocking=True).bool().long() #(B,seq_len)
                     plane_names=data['plane_name'] #Don't cast the plane names to the GPU, just need it for unormalization to get correct stats to use
-                    participant_name=data['participant_name']
-                    print(participant_name)
+                    #participant_name=data['participant_name']
+                    #print(participant_name)
 
                     #We remove sequence in batch if entire pose sequence is zero
                     valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
-                    if (~valid_mask).sum()>0: #Skip batches smaller than 2 because batchnorm doesn't work
+                    if (valid_mask).sum()<2: #Skip batches smaller than 2 because batchnorm doesn't work
                         del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
                         del valid_mask
                         #torch.cuda.empty_cache()
@@ -301,11 +303,13 @@ class ModelTrainer(nn.Module):
                     elif self.model_type=='PROBENET':
                         del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
                         del signal_seq,target,pred,aux_output,teacher_output
-                        del pose_seq,pred_seq,non_nan_mask,non_nan_indices,frame_seq #valid_mask,valid_mask_indices,
+                        del pose_seq,pred_seq,non_nan_mask,non_nan_indices #valid_mask,valid_mask_indices,
                     #releases unused gpu cache
                     #torch.cuda.empty_cache()
 
                 #Compute and log training accuracy
+                if train_total==0:
+                    continue
                 train_quat_acc=train_quat_acc/train_total
                 train_trans_acc=train_trans_acc/train_total
                 #Append training accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
@@ -332,7 +336,7 @@ class ModelTrainer(nn.Module):
 
                         #We remove sequence in batch if entire pose sequence is zero
                         valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
-                        if (~valid_mask).sum()>0:
+                        if (valid_mask).sum()<2:
                             del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
                             del valid_mask
                             #torch.cuda.empty_cache()
@@ -408,16 +412,16 @@ class ModelTrainer(nn.Module):
                             del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
                             del signal_seq,target,pred,hidden,memory
                         elif self.model_type=='ALIGN_AUX':
-                            pred=pred.detach() 
-                            target=target.detach()
-                            img_features=img_features.detach()
-                            teacher_output=teacher_output.detach()
+                            del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
+                            del signal_seq,target,pred,hidden,memory,img_features,teacher_output
                         elif self.model_type=='PROBENET':
                             del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names,loss
-                            del signal_seq,target,pred,aux_output,teacher_output
-                            del pose_seq,pred_seq,non_nan_mask,non_nan_indices,frame_seq #valid_mask,valid_mask_indices,
+                            del signal_seq,target,pred,hidden,memory,aux_output,teacher_output #valid_mask,valid_mask_indices,
 
                         #torch.cuda.empty_cache() #Release unsued GPU cache
+                    
+                    if valid_total==0:
+                        continue
 
                     #Compute and log validation accuracy
                     valid_quat_acc=valid_quat_acc/valid_total
@@ -474,7 +478,7 @@ class ModelTrainer(nn.Module):
 
                     #We remove sequence in batch if entire pose sequence is zero
                     valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
-                    if valid_mask.sum()==0:
+                    if (valid_mask).sum()<2:
                         del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
                         del valid_mask
                         #torch.cuda.empty_cache()
@@ -552,7 +556,8 @@ class ModelTrainer(nn.Module):
                         del signal_seq,target,pred,aux_output
 
                     #torch.cuda.empty_cache() #Release unsued GPU cache
-
+                if test_total==0:
+                    continue
                 #Compute and log validation accuracy
                 test_quat_acc=test_quat_acc/test_total
                 test_trans_acc=test_trans_acc/test_total

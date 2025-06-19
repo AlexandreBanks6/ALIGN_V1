@@ -65,12 +65,23 @@ class AngleErrDistNormLoss(nn.Module):
         trans_loss=self.delta*trans_loss.mean() #Mean across all batches and sequences
 
         #######Auxiliary Loss (loss between img_features from model feature extractor and teacher features from SonoNet)#######
-        #both img_features and teacher_output are (B,1,14) for many-to-one or (B,T,14) for many-to-many
+        #both img_features is (B,seq_len,14) and teacher_output is (B*seq_len,1,14)
         aux_loss=0.0
         if self.is_aux_loss:
-            img_features=F.log_softmax(img_features,-1) #Passes the output through a log(softmax()) layer => size (B,seq_len,1,14)
+            img_features=F.log_softmax(img_features,-1) #size (B,seq_len,14)
             #aux_output=torch.clamp(aux_output,-100.0,100.0) #Clamp softmax output to ensure numbers aren't too large
-            img_features=img_features.view(img_features.shape[0]*img_features.shape[1],img_features.shape[2],img_features.shape[3]) #=> size (B*seq_len,1,14)
+            img_features=img_features.view(img_features.shape[0]*img_features.shape[1],img_features.shape[2]) #=> size (B*seq_len,14)
+            img_features=img_features.unsqueeze(1) #(B*seq_len,1,14)
+            
+            #Filters out the nan's in img_features and teacher_output, and only uses non nan values to compute auxiliary loss
+            valid_features=(~torch.isnan(teacher_output).any(dim=2)) & (~torch.isnan(img_features).any(dim=2))
+            valid_features=valid_features.squeeze(1)
+            teacher_output=teacher_output[valid_features,:,:]
+            img_features=img_features[valid_features,:,:]
+            #print('img_features: '+str(img_features))
+            #print('teacher_output final: '+str(teacher_output))
+            # print('valid_features.shape: '+str(valid_features.shape))
+            # print('valid_features: '+str(valid_features))            
             aux_loss=-1*self.theta*(self.teacher_class_weights*teacher_output*img_features).sum(-1) #Sums along final dimenion
             aux_loss=aux_loss.mean(1).mean(0) #Takes mean along each dimension => gives a scalar
 
@@ -119,6 +130,14 @@ class ProbeNetLoss(nn.Module):
         aux_output=F.log_softmax(aux_output,-1) #Passes the output through a log(softmax()) layer => size (B,seq_len,1,14)
         #aux_output=torch.clamp(aux_output,-100.0,100.0) #Clamp softmax output to ensure numbers aren't too large
         aux_output=aux_output.view(aux_output.shape[0]*aux_output.shape[1],aux_output.shape[2],aux_output.shape[3]) #=> size (B*seq_len,1,14)
+
+        #Filters out the nan's in img_features and teacher_output, and only uses non nan values to compute auxiliary loss
+        valid_features=(~torch.isnan(teacher_output).any(dim=2)) & (~torch.isnan(aux_output).any(dim=2))
+        valid_features=valid_features.squeeze(1)
+        teacher_output=teacher_output[valid_features,:,:]
+        aux_output=aux_output[valid_features,:,:]
+
+        
         aux_loss=-1*self.beta*(self.teacher_class_weights*teacher_output*aux_output).sum(-1) #Sums along final dimenion
         aux_loss=aux_loss.mean(1).mean(0) #Takes mean along each dimension => gives a scalar
 
