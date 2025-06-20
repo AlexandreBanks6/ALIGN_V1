@@ -5,7 +5,7 @@ This repository contains a collection of classes and scripts for annotation, pre
 
 *Author:* Alexandre L. Banks Gadbois
 
-*Email:* alexandre_banksgadbois@hms.harvard.edu
+*Email:* alexandre_banksgadbois@hms.harvard.edu or abanksga@unb.ca
 
 *Affiliations:* Harvard University, University of British Columbia (Robotics and Control Laboratory; Dr. Septimiu Salcudean), University of Oxford (Noble Group Dr. Alison Noble)
 
@@ -66,7 +66,7 @@ A jupyter notebook with lots of blocks that can be run to visualize the data.
    - Install the Jupyter, Pylance, Python and Python Debugger extensions
 2. _Python_
    - [https://www.python.org/downloads/release/python-31016/](https://www.python.org/downloads/release/python-31016/)
-   - We used Python 3.10.16
+   - We used Python 3.10.16 => Version number is important
    - Create a virtual environment with:
      ```
      python -m venv C:\path\to\new\virtual\environment
@@ -87,7 +87,7 @@ A jupyter notebook with lots of blocks that can be run to visualize the data.
      ```
 
 # Platform compatability
-Currently this code is only compatable with Windows platforms, but it can be easily ported to Linux by just changing the way the file path names are handled (using os.join instead of explicitly defining '//' in the file paths).
+Currently this code is only compatable with Windows 11 platforms, but it should be portable to Linux by changing the way the file path names are handled (using os.join instead of explicitly defining '//' in the file paths).
 
 # License
 
