@@ -400,7 +400,6 @@ def plotTrainValidAccuracies(training_logger, valid_logger,signal_type='quat_acc
             signal_title="Quaternion Error"
 
         if seq_cunk_conversion is not None:
-            print(type(seq_cunk_conversion))
             axs[i].set_title(signal_title+f" vs Seq Slice: {float(seq_slice)/seq_cunk_conversion} (s)")
         else:
             axs[i].set_title(signal_title+f" vs Seq Slice: {seq_slice} (samples)")

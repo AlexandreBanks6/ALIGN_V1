@@ -732,7 +732,7 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
                     # rot_seq = rot_seq.detach()
                 else:
                     raise ValueError(f"Unknown est_rot {self.est_rot}.")
-
+        
         rot_seq[:, :, 1:4] *= 1e3 ##########Scale only rotation part#############
 
         #print("im_feat_seq"+str(im_feat_seq))
