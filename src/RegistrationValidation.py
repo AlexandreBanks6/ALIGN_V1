@@ -18,7 +18,7 @@ if __name__=='__main__':
     
     #Loops for participants and increments to that participant using setParticipant
     for i in range(0,NUM_PARTICIPANTS):
-        is_data=data_loader_object.setParticipant(load_ir=True,load_us=False,participant_num=i,load_yaml=True) #Increments participant
+        is_data=data_loader_object.setParticipant(load_ir=True,load_us=False,participant_num=i,load_yaml=False) #Increments participant
 
         if is_data:
             print("Participant: "+data_loader_object.participant_directory)
@@ -34,7 +34,7 @@ if __name__=='__main__':
             fundus_frame,is_success=data_loader_object.findFrame('Fundus','leftIR') #Get IR frame (left because this is camera origin) associated with the fundus landmark (US is out of way so Aruco should track)
             if is_success and (fundus_frame is not None):
 
-
+                
 
 
 
@@ -42,8 +42,8 @@ if __name__=='__main__':
                 #####Displaying Results#####
                 frame_display=fundus_frame.copy()
                 #Brighten image for visualization
-                #frame_display=cv2.convertScaleAbs(frame_display,alpha=1,beta=50)
-                #frame_display=cv2.cvtColor(frame_display,cv2.COLOR_GRAY2BGR)
+                frame_display=cv2.convertScaleAbs(frame_display,alpha=1,beta=50)
+                frame_display=cv2.cvtColor(frame_display,cv2.COLOR_GRAY2BGR)
 
                 #Projecting sweep1 and sweep2 points onto 2D image plane for display
                 proj_points,_=cv2.projectPoints(ellipsoid_registration_class.sweep1_data,np.eye(3),np.array([0,0,0],dtype='float32'),\
