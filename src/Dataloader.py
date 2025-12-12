@@ -29,12 +29,13 @@ CAM_T_US:,T00,T01,T02,R00,R01,R02,R10,R11,R12,R20,R21,R22,FORCE_RAW:,fr0,fr1,\
     fr2,fr3,fr4,fr5,fr6,fr7,fr8,fr9,fr10,fr11,FORCE_XYZ:,fx,fy,fz,IMU:,temp,g0,g1,g2,a0,a1,a2"
 
 class Dataloader:
-    def __init__(self,data_root,ignore_bad_files=True,is_phantom=True):
+    def __init__(self,data_root,ignore_bad_files=True,is_phantom=True,folder_prefix=None):
         #Set is_phantom=False if we are using real participant data
         #Set ignore_bad_files=False if we want to include the bad files in the dataset
 
         self.data_root=data_root
         self.is_phantom=is_phantom
+        self.folder_prefix=folder_prefix
         self.ignore_bad_files=ignore_bad_files
         self.participant_directory=None
         self.participant_num=-1 
@@ -94,28 +95,16 @@ class Dataloader:
         else:
             self.participant_num=participant_num
 
-        if self.is_phantom: #Using phantom data
-                part_exists=self.findParticipant(MAX_PHANTOM_PARTICIPANTS,BAD_PHANTOM_PARTICIPANTS)
-                if part_exists:
-                    #Set the file name and check that it exists
-                    self.participant_directory=self.data_root+'Phantom_'+str(self.participant_num)+'\\'
-                    #checks if the path exists
-                    if not os.path.isdir(self.participant_directory):
-                        return False
-                else:
-                     return False
 
-
-        else: #Using the real human data             
-            part_exists=self.findParticipant(MAX_REAL_PARTICIPANTS,BAD_REAL_PARTICIPANTS)
-            if part_exists:
-                #Set the file name and check that it exists
-                self.participant_directory=self.data_root+'P_'+str(self.participant_num)+'\\'
-                #checks if the path exists
-                if not os.path.isdir(self.participant_directory):
-                    return False
-            else:
-                    return False
+        part_exists=self.findParticipant(MAX_PHANTOM_PARTICIPANTS,BAD_PHANTOM_PARTICIPANTS)
+        if part_exists:
+            #Set the file name and check that it exists
+            self.participant_directory=self.data_root+self.folder_prefix+str(self.participant_num)+'\\'
+            #checks if the path exists
+            if not os.path.isdir(self.participant_directory):
+                return False
+        else:
+                return False
             
         #Loads in the .csv
         csv_file=glob(self.participant_directory+'scandata_*.csv')[0] 
