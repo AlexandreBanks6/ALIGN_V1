@@ -1,7 +1,8 @@
 #Custom libs
 import Dataloader
-from ParticipantRegistration import Registration
-import utils
+from ParticipantRegistration import Registration #Modify this class to add registration methods
+import utils #Utility functions
+import ArucoTracker
 
 #General libs
 import numpy as np
@@ -16,6 +17,9 @@ if __name__=='__main__':
     #Init the data loader
     data_loader_object=Dataloader.Dataloader(DATA_ROOT,ignore_bad_files=False,is_phantom=True,folder_prefix='RepeatStudy_')  
     
+    #Init the AruCo tracker class
+    aruco_tracker=ArucoTracker.ArucoTracker(mtx=,dist=,aruco_ID=2,aruco_sidelength=0.068)
+
     #Loops for participants and increments to that participant using setParticipant
     for i in range(0,NUM_PARTICIPANTS):
         is_data=data_loader_object.setParticipant(load_ir=True,load_us=False,participant_num=i,load_yaml=False) #Increments participant
@@ -34,7 +38,7 @@ if __name__=='__main__':
             fundus_frame,is_success=data_loader_object.findFrame('Fundus','leftIR') #Get IR frame (left because this is camera origin) associated with the fundus landmark (US is out of way so Aruco should track)
             if is_success and (fundus_frame is not None):
 
-                
+
 
 
 

@@ -3,6 +3,9 @@ import cv2.aruco as aruco
 import numpy as np
 import utils
 
+RANSAC_SCENE_REPROJECTION_ERROR=0.0005 #Reprojection error for scene localization RANSAC (in meters)
+RANSAC_SCENE_ITERATIONS=1000 #Number of iterations for scene localization RANSAC
+
 
 
 class ArucoTracker:
@@ -29,14 +32,40 @@ class ArucoTracker:
         frame_gray=cv2.cvtColor(frame.copy(),cv2.COLOR_BGR2GRAY) #Enforces grayscale image
         corners,ids,_=aruco.detectMarkers(frame_gray,dictionary=self.aruco_dict,parameters=self.aruco_params) #Find aruco corners in 2D image
         
-        cam_T_scene=None
+        cam_T_aruco=None
         success=True
 
         if ids is not None:
+            #Matching ids to our ID
+            corners_filtered=[]
+            ids_filtered=[]
+            for id,corner in zip(ids,corners):
+                if id[0] in self.aruco_ID: #only one id we are looking for
+                    corners_filtered=corner
+                    ids_filtered=id[0]
+            
+            if len(ids_filtered)>0: #We found IDs after filtering 
+                image_points=np.array(corners_filtered,dtype='float32')
+                pnp_success,rotation_vector,translation_vector,_=cv2.solvePnPRansac(self.model_points,image_points,self.mtx,self.dist,\
+                                                                    iterationsCount=RANSAC_SCENE_ITERATIONS,reprojectionError=RANSAC_SCENE_REPROJECTION_ERROR,flags=cv2.USAC_MAGSAC)
+
+                if pnp_success:
+                    
+                    cam_T_aruco=utils.convertRvecTvectoHomo(rotation_vector,translation_vector)
+                    cam_T_aruco=utils.EnforceOrthogonalityNumpy_FullTransform(cam_T_aruco)
+                else:
+                    success=False
+                    print('Could Not Solve PnP')
+
+            else:
+                success=False
+                print('No ID: '+str(self.aruco_ID))
 
 
         else:
             success=False
             print('No Arucos Detected')
+
+        return cam_T_aruco,success
 
 
