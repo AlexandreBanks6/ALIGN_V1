@@ -7,6 +7,7 @@ import ArucoTracker
 #General libs
 import numpy as np
 import cv2
+from scipy.spatial.transform import Rotation as R
 
 NUM_PARTICIPANTS=21
 DATA_ROOT='F:\\ALIGN_PhantomData\\DataRepeatabilityStudy\\'
@@ -17,6 +18,8 @@ if __name__=='__main__':
     #Init the data loader
     data_loader_object=Dataloader.Dataloader(DATA_ROOT,ignore_bad_files=False,is_phantom=True,folder_prefix='RepeatStudy_')  
     
+    aruco_T_mom_list=[]
+
     #Loops for participants and increments to that participant using setParticipant
     for i in range(1,NUM_PARTICIPANTS):
         is_data=data_loader_object.setParticipant(load_ir=True,load_us=False,participant_num=i,load_yaml=False) #Increments participant
@@ -43,8 +46,9 @@ if __name__=='__main__':
 
                 if aruco_success and (cam_T_aruco is not None):
 
-
-
+                    ###Compute aruco_T_mom and store### 
+                    aruco_T_mom=utils.invHomogeneousNumpy(cam_T_aruco)@ellipsoid_registration_class.cam_T_mom 
+                    aruco_T_mom_list.append(aruco_T_mom) #Appends the transform to list of transforms that we will use to assess variability
                 
                     #####Displaying Results#####
                     frame_display=fundus_frame.copy()
@@ -85,8 +89,8 @@ if __name__=='__main__':
 
 
 
-                    #cv2.imshow('Fundus Frame',frame_display)
-                    #cv2.waitKey(350)
+                    cv2.imshow('Fundus Frame',frame_display)
+                    cv2.waitKey(1000)
                 
                 else:
                     print("Unable to compute aruco pose for Participant: "+data_loader_object.participant_directory)
@@ -100,4 +104,33 @@ if __name__=='__main__':
         else:
             print("Unable To Read In Data for Participant: "+data_loader_object.participant_directory)
             continue
+
+    
+    ####Running Stats (finding STD in position and angle)####
+    
+    ##Doing stats on position
+
+    # Extract translation vectors (x, y, z) from each transformation matrix
+    positions = np.array([T[:3, 3] for T in aruco_T_mom_list])    
+    xyz_mean=np.mean(positions,axis=0) 
+    std_xyz=np.std(positions-xyz_mean,axis=0)*1000 #Compute positional standard deviation, in mm
+
+    std_euc = np.std(np.linalg.norm(positions - xyz_mean, axis=1))*1000 #Compute staandard deviation of euclidean error from mean (ideally position-mean would be zero)
+
+    ##Doing stats on orientation
+    #Here we find a "mean" rotation that we use as a reference, and find the relative rotation from each rotation matrix to this reference rotation, we then find the standard deviation of this relative rotation
+    # Extract rotation matrices
+    rotations = np.array([T[:3, :3] for T in aruco_T_mom_list])
+
+    # Convert to scipy Rotation objects
+    rot_objects = R.from_matrix(rotations)
+
+    # Compute mean rotation (geodesic mean) => This is our "reference" rotation
+    ref_rotation = rot_objects.mean()
+
+
+
+
+    print('Position STD (x,y,z): '+str(std_xyz)+' (mm)')
+    print('Euclidean STD: '+str(std_euc)+' (mm)')
 
