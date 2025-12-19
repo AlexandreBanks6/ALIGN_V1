@@ -21,7 +21,10 @@ if __name__=='__main__':
     aruco_T_mom_list=[]
 
     #Loops for participants and increments to that participant using setParticipant
+    past_cam_T_aruco=None
     for i in range(1,NUM_PARTICIPANTS):
+        if i==3 or i==15:
+            continue
         is_data=data_loader_object.setParticipant(load_ir=True,load_us=False,participant_num=i,load_yaml=False) #Increments participant
 
         #Init the AruCo tracker class
@@ -38,12 +41,14 @@ if __name__=='__main__':
 
 
             #####Computing cam_T_aruco#####
-            fundus_frame,is_success=data_loader_object.findFrame('Fundus','leftIR') #Get IR frame (left because this is camera origin) associated with the fundus landmark (US is out of way so Aruco should track)
-            if is_success and (fundus_frame is not None):
+            #fundus_frame is a list
+            fundus_frame,is_success=data_loader_object.findFrame('Fundus','leftIR',multiple_frames=30) #Get sequence of 30 IR frames (left because this is camera origin) associated with the fundus landmark (US is out of way so Aruco should track)
+            
+            if is_success:
 
 
-                cam_T_aruco,aruco_success=aruco_tracker.getArucoPose(fundus_frame)
-
+                cam_T_aruco,aruco_success=aruco_tracker.getArucoPose(frames=fundus_frame,past_cam_T_aruco=past_cam_T_aruco) #Loops through the list of frames leading up the the fundus frame to get cam_T_aruco
+                past_cam_T_aruco=cam_T_aruco
                 if aruco_success and (cam_T_aruco is not None):
 
                     ###Compute aruco_T_mom and store### 
@@ -51,7 +56,7 @@ if __name__=='__main__':
                     aruco_T_mom_list.append(aruco_T_mom) #Appends the transform to list of transforms that we will use to assess variability
                 
                     #####Displaying Results#####
-                    frame_display=fundus_frame.copy()
+                    frame_display=fundus_frame[-1].copy()
                     #Brighten image for visualization
                     frame_display=cv2.convertScaleAbs(frame_display,alpha=1,beta=50)
                     frame_display=cv2.cvtColor(frame_display,cv2.COLOR_GRAY2BGR)
@@ -128,9 +133,23 @@ if __name__=='__main__':
     # Compute mean rotation (geodesic mean) => This is our "reference" rotation
     ref_rotation = rot_objects.mean()
 
+    #Computing angle from rotation to reference rotation in angle-axis format
+    angular_differences=[]
+    for rot in rot_objects:
+        #Relative rotation
+        relative_rot=rot.inv()*ref_rotation
+        relative_rotvec=relative_rot.as_rotvec()
+        angle=np.linalg.norm(relative_rotvec)  #gets rotation angle from angle-axis
+        angular_differences.append(angle)
+
+    angular_differences=np.array(angular_differences)
+    std_angle=np.std(angular_differences)
+    std_angle=np.rad2deg(std_angle)
+    
 
 
 
     print('Position STD (x,y,z): '+str(std_xyz)+' (mm)')
     print('Euclidean STD: '+str(std_euc)+' (mm)')
+    print('Angular STD (from angle-axis rep): '+str(std_angle)+' (degrees)')
 

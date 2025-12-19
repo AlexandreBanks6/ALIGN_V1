@@ -270,18 +270,26 @@ class Dataloader:
         return self.sweep_1, self.sweep_2
     
 
-    def findFrame(self,frame_identifier,frame_type='leftIR',frame_num=0):
+    def findFrame(self,frame_identifier,frame_type='leftIR',frame_num=0,multiple_frames=None):
         frame=None
         is_success=True
         if frame_type=='leftIR':
 
-            if frame_identifier=='Fundus': #Display frame associated with when we record fundus
+            if multiple_frames is not None:
+                fundus_index=np.where(self.landmark_vec=='Fundus')
+                fundus_frame_num=int(self.frame_numbers[fundus_index[0][0]])
+                frame=[]
+                for i in range(fundus_frame_num-multiple_frames,fundus_frame_num):
+                    frame_ind=self.getIRFrameLowLevel(i)
+                    frame.append(frame_ind)
+                
+            elif frame_identifier=='Fundus': #Display frame associated with when we record fundus
                 fundus_index=np.where(self.landmark_vec=='Fundus')
                 frame_num=int(self.frame_numbers[fundus_index[0][0]])
                 frame=self.getIRFrameLowLevel(frame_num)
                 #self.leftIR_cap.set(cv2.CAP_PROP_POS_FRAMES,frame_num)
                 #ret,frame=self.leftIR_cap.read()
-            if frame_identifier=='index':
+            elif frame_identifier=='index':
                 frame=self.getIRFrameLowLevel(int(frame_num))
                 #print('Frame Num: '+str(frame_num))
                 #self.leftIR_cap.set(cv2.CAP_PROP_POS_FRAMES,int(frame_num-1))
