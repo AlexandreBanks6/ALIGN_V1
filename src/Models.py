@@ -392,8 +392,8 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
 
         elif pred_dist:
             self.dist_linear = nn.Sequential(*[
-                nn.Linear(int(self.cnn.out_channels), 1)
-            ])\
+                nn.Linear(int(self.cnn.out_channels),1)
+            ])
                 # if self.pred_dist else None
 
         if self.pretrain in (2, 3, 4):
@@ -786,5 +786,148 @@ class ProbeNetWrapper(nn.Module):
         pred_seq,_,_=self.probenet(input_image,pose_seq,pose_seq) #q_seq is simply input to the RNN, in our case it is the same as pose_seq which we are training the model on
         pred_final=pred_seq[:,-1:,:] #Gets the final time step
         return pred_final, None, None
+    
+
+
+##########ProbeNet Re-Write Model Definition##############
+'''
+General Model Outline:
+
+Image Input --> MNet CNN --> Spatial reduction ConcatPool --> CNN output (to auxiliary loss)
+--> FC layer --> Concatenate with pose/force/imu data --> RNN (ConvGRU) --> FC layer --> Output Pose (goal prediction; aka the final pose at the SP)
+'''
+
+class ProbeNet_RW(nn.Module,utils.KwConfigClass):
+    def __init__(self,
+                 is_quat=True,
+                 is_trans=True,
+                 is_force=True,
+                 is_imu=True,
+                 many_to_one=True,
+                 width_mult=0.5,
+                 bn_momentum=0.01,
+                 pretrained_mnet=False,
+                 post_cnn_do_p=0.,
+                 rnn_hidden_size=128,
+                 rnn_layers=1,
+                 ):
+        super().__init__()
+        self.is_quat=is_quat
+        self.is_trans=is_trans
+        self.many_to_one=many_to_one
+
+        concat_dims=is_quat*4+is_trans*3+is_force*3+is_imu*6
+        
+        #####Define Image Feature Extractor#####
+        self.MNet=MobileNetV2(in_channels=1,width_mult=width_mult,bn_momentum=bn_momentum,pretrain=pretrained_mnet)
+        self.post_MNet=nn.Sequential(*[
+            self.CustomPool(),
+            nn.Dropout(p=post_cnn_do_p),
+        ]) #ConcatPool
+        
+        self.sp_classifier=nn.Sequential(*[
+                nn.Linear(int(self.MNet.out_channels)*3, 14)
+            ]) #The output SP estimator that goes to auxiliary loss
+        
+        #####Define RNN#####
+        rnn_input_channels=int(self.MNet.out_channels)*3+concat_dims #Add the dimensions of the CNN output+other modalities
+        
+        self.pre_rnn=nn.Sequential(*[
+            nn.Linear(rnn_input_channels,rnn_hidden_size,bias=False),
+            nn.BatchNorm1d(rnn_hidden_size,momentum=bn_momentum),
+            nn.ReLU6(inplace=True),
+        ]) #Pre-RNN FC Layer
+
+        self.rnn=ConvGRU(input_channels=rnn_hidden_size,hidden_channels=[rnn_hidden_size]*rnn_layers,
+                         norm_momentum=bn_momentum,bias=True) #RNN Layer
+
+        self.post_rnn = nn.Sequential(*[
+            nn.Linear(rnn_hidden_size, rnn_hidden_size, bias=False),
+            nn.BatchNorm1d(rnn_hidden_size, momentum=bn_momentum),
+            #nn.InstanceNorm1d(rnn_hidden_size,momentum=bn_momentum),
+            nn.ReLU6(inplace=True),
+            nn.Linear(rnn_hidden_size, is_quat*4+is_trans*3), 
+        ]) #Post-RNN FC Layer (output size )
+
+        with torch.no_grad():
+            self.post_rnn[-1].bias.zero_()
+            self.post_rnn[-1].weight *= 0.01
+    
+    class CustomPool(nn.Module):
+
+        def forward(self, input):
+            output = []
+            output.append(torch.nn.functional.adaptive_avg_pool2d(
+                input, (1, 1)))
+
+            input_shape = input.shape
+            input = input.view(*input_shape[:2], -1)
+            input = torch.nn.functional.softmax(input, dim=2)
+            input = input.view(input_shape)
+            row_coord = torch.linspace(0, 1, input_shape[2]).view(1, 1, -1, 1)
+            col_coord = torch.linspace(0, 1, input_shape[3]).view(1, 1, 1, -1)
+            row_coord = row_coord.to(input.device)
+            col_coord = col_coord.to(input.device)
+            output.append(torch.sum(
+                torch.sum(input * row_coord, dim=3, keepdim=True),
+                dim=2, keepdim=True))
+            output.append(torch.sum(
+                torch.sum(input * col_coord, dim=3, keepdim=True),
+                dim=2, keepdim=True))
+
+            return torch.cat(output, dim=1)
+    
+    def forward(self,input_images,input_signals,seq_len,pad_mask=None):
+        '''
+        input_images: (B,seq_len,imagechannels_in,input_imagedim,input_imagedim)
+        input_signals: (B,seq_len,N) where N is the # of input modality signals
+        pad_mask: (B,seq_len) 0 where padding has been added (input sequences are front padded) 1 elsewhere
+        '''
+
+        #####Passes Through MobileNet#####
+        aux_output=None #Initializes auxiliary output
+        B,SEQ_LEN,C,H,W=input_images.shape
+        input_images_reshaped=input_images.view(B*SEQ_LEN,C,H,W)
+        mnet_output=self.MNet(input_images_reshaped) #(B*seq_len,features,H',W')
+        mnet_output=self.post_MNet(mnet_output) #(B*seq_len,features,1,1)
+        mnet_output_flat=mnet_output.view(B,SEQ_LEN,-1) #(B,seq_len,features)
+        aux_output=self.sp_classifier(mnet_output_flat.view(B*SEQ_LEN,-1)) #(B*seq_len,14)
+        aux_output=aux_output.view(B,SEQ_LEN,-1) #(B,seq_len,14)
+
+        #####Passes Through RNN#####
+        rnn_input=torch.cat((mnet_output_flat,input_signals),dim=2) #(B,seq_len,features+N)
+        
+        #Pass through the pre_rnn
+        rnn_input=self.pre_rnn(rnn_input.view(B*SEQ_LEN,-1)) #(B*seq_len,rnn_hiddensize)
+        rnn_input=rnn_input.view(B,SEQ_LEN,-1) #(B,seq_len,rnn_hiddensize)
+
+        rnn_input=rnn_input.unsqueeze(3).unsqueeze(4) #(B,seq_len,rnn_hiddensize,1,1) (match what ConvGRU expects)
+        rnn_input_flipped=torch.flip(rnn_input,[1]) #(B,seq_len,rnn_hiddensize,1,1)
+        
+        rnn_output,_=self.rnn(rnn_input_flipped)
+        
+        rnn_output=torch.flip(rnn_output,[1]) #unflip; (B,seq_len,rnn_hiddensize,1,1) 
+        rnn_output = rnn_output.squeeze(4).squeeze(3) #(B,seq_len,rnn_hiddensize)
+        
+        #Pass through final FC layer
+        output=self.post_rnn(rnn_output.view(B*SEQ_LEN,-1)) #(B*seq_len,outputsize) (outputsize=is_quat*4+is_trans*3)
+        output=output.view(B,SEQ_LEN,-1) #(B,seq_len,outputsize)
+
+        if self.many_to_one:
+            fin_output=output[:,-1:,:] #lstm_output is (B,1,outputsize) because we preserve sequence dimension
+        else:
+            fin_output=output #output is (B,seq_len,outputsize)
+        
+        #Normalize the quaternion part if we are output quaternion
+        if self.is_quat:
+            quat_normalized = F.normalize(fin_output[:,:,:4], p=2, dim=2)
+            fin_output = torch.cat((quat_normalized, fin_output[:,:,4:]), dim=2)
+        
+        return fin_output,aux_output
+
+
+
+
+
     
     
