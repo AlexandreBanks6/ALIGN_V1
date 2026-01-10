@@ -810,11 +810,15 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
                  post_cnn_do_p=0.,
                  rnn_hidden_size=128,
                  rnn_layers=1,
+                 rnn_bias=True,
+                 scale_rotation=1e3,
+                 use_batchnorm=False,
                  ):
         super().__init__()
         self.is_quat=is_quat
         self.is_trans=is_trans
         self.many_to_one=many_to_one
+        self.scale_rotation=scale_rotation
 
         concat_dims=is_quat*4+is_trans*3+is_force*3+is_imu*6
         
@@ -826,25 +830,31 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         ]) #ConcatPool
         
         self.sp_classifier=nn.Sequential(*[
-                nn.Linear(int(self.MNet.out_channels)*3, 14)
+                nn.Linear(int(self.MNet.out_channels), 14)
             ]) #The output SP estimator that goes to auxiliary loss
         
         #####Define RNN#####
-        rnn_input_channels=int(self.MNet.out_channels)*3+concat_dims #Add the dimensions of the CNN output+other modalities
         
+        cnn_num_features = int(self.MNet.out_channels) * 3
         self.pre_rnn=nn.Sequential(*[
-            nn.Linear(rnn_input_channels,rnn_hidden_size,bias=False),
-            nn.BatchNorm1d(rnn_hidden_size,momentum=bn_momentum),
+            nn.Linear(cnn_num_features,rnn_hidden_size,bias=False),
+            (nn.BatchNorm1d(rnn_hidden_size,momentum=bn_momentum) if use_batchnorm==True else nn.InstanceNorm1d(rnn_hidden_size,momentum=bn_momentum)), 
             nn.ReLU6(inplace=True),
         ]) #Pre-RNN FC Layer
+        #Replace BatchNorm with InstanceNorm if training batch size is small
 
-        self.rnn=ConvGRU(input_channels=rnn_hidden_size,hidden_channels=[rnn_hidden_size]*rnn_layers,
-                         norm_momentum=bn_momentum,bias=True) #RNN Layer
+        rnn_input_channels=rnn_hidden_size+concat_dims #Add the dimensions of the CNN output+other modalities
+        self.rnn=ConvGRU(input_channels=rnn_input_channels,hidden_channels=[rnn_hidden_size]*rnn_layers,
+                         norm_momentum=bn_momentum,bias=rnn_bias) #RNN Layer
+
+        self.rot_h0 = Parameter(
+                torch.zeros(rnn_layers, 1, rnn_hidden_size, 1, 1).normal_(std=0.01),
+                requires_grad=True)
+
 
         self.post_rnn = nn.Sequential(*[
             nn.Linear(rnn_hidden_size, rnn_hidden_size, bias=False),
-            nn.BatchNorm1d(rnn_hidden_size, momentum=bn_momentum),
-            #nn.InstanceNorm1d(rnn_hidden_size,momentum=bn_momentum),
+            (nn.BatchNorm1d(rnn_hidden_size,momentum=bn_momentum) if use_batchnorm==True else nn.InstanceNorm1d(rnn_hidden_size,momentum=bn_momentum)),
             nn.ReLU6(inplace=True),
             nn.Linear(rnn_hidden_size, is_quat*4+is_trans*3), 
         ]) #Post-RNN FC Layer (output size )
@@ -890,21 +900,34 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         input_images_reshaped=input_images.view(B*SEQ_LEN,C,H,W)
         mnet_output=self.MNet(input_images_reshaped) #(B*seq_len,features,H',W')
         mnet_output=self.post_MNet(mnet_output) #(B*seq_len,features,1,1)
-        mnet_output_flat=mnet_output.view(B,SEQ_LEN,-1) #(B,seq_len,features)
-        aux_output=self.sp_classifier(mnet_output_flat.view(B*SEQ_LEN,-1)) #(B*seq_len,14)
+        mnet_output_flat=mnet_output.view(B,SEQ_LEN,-1) #(B,seq_len,features*3)
+        
+        #Use only the average pool part for the auxiliary ouput
+        mnet_output_for_aux = mnet_output_flat[:, :, :self.MNet.out_channels]  # (B, seq_len, features)
+        aux_output=self.sp_classifier(mnet_output_for_aux.view(B*SEQ_LEN,-1)) #(B*seq_len,14)
         aux_output=aux_output.view(B,SEQ_LEN,-1) #(B,seq_len,14)
 
         #####Passes Through RNN#####
-        rnn_input=torch.cat((mnet_output_flat,input_signals),dim=2) #(B,seq_len,features+N)
+        # Scale the rotation components (quaternion imaginary parts) --> Maybe leave out
+        if self.scale_rotation is not None:
+            input_signals_scaled = input_signals.clone()
+            input_signals_scaled[:, :, 1:4] *= self.scale_rotation  # Scale x,y,z of quaternion
+        else:
+            input_signals_scaled = input_signals
+        
         
         #Pass through the pre_rnn
-        rnn_input=self.pre_rnn(rnn_input.view(B*SEQ_LEN,-1)) #(B*seq_len,rnn_hiddensize)
-        rnn_input=rnn_input.view(B,SEQ_LEN,-1) #(B,seq_len,rnn_hiddensize)
+        im_feat_pre_rnn =self.pre_rnn(mnet_output_flat.view(B*SEQ_LEN,-1)) #(B*seq_len,rnn_hiddensize)
+        im_feat_pre_rnn=im_feat_pre_rnn.view(B,SEQ_LEN,-1) #(B,seq_len,rnn_hiddensize)
 
+        rnn_input=torch.cat((im_feat_pre_rnn,input_signals_scaled),dim=2) # (B,seq_len,rnn_hidden_size+concat_dims)
         rnn_input=rnn_input.unsqueeze(3).unsqueeze(4) #(B,seq_len,rnn_hiddensize,1,1) (match what ConvGRU expects)
         rnn_input_flipped=torch.flip(rnn_input,[1]) #(B,seq_len,rnn_hiddensize,1,1)
         
-        rnn_output,_=self.rnn(rnn_input_flipped)
+        rot_h0_batch = self.rot_h0.expand(
+                (-1, B, -1, -1, -1)).contiguous() #(num_layers,B,num_features,1,1)
+        rot_h0_list=list(torch.unbind(rot_h0_batch,dim=0)) #Convert to list of tensors for ConvGRU
+        rnn_output,_=self.rnn(rnn_input_flipped,rot_h0_list)
         
         rnn_output=torch.flip(rnn_output,[1]) #unflip; (B,seq_len,rnn_hiddensize,1,1) 
         rnn_output = rnn_output.squeeze(4).squeeze(3) #(B,seq_len,rnn_hiddensize)
