@@ -13,7 +13,37 @@ import time
 import json
 from sononet import SonoNet
 
-def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_type):
+
+def logMetric(self,logger,metric_type,seq_slice,value):
+        if seq_slice not in logger[metric_type]:
+            logger[metric_type][seq_slice]=[] #Inits the list for that metric and seq slice
+        logger[metric_type][seq_slice].append(value)
+
+
+def calculateAccuracy(self,pred,target,avgbatch=True):
+        #Input pred & target are dimenion (B,1,7) for many-to-one or (B,T,7) for many-to-many
+        #This function generalizes for both cases
+
+        #Extract quaternion and translation components
+        q_pred=pred[:,:,:4] #(B,T,4) where T=1 for many-to-one
+        q_target=target[:,:,:4] #(B,T,4) where T=1 for many-to-one
+
+        T_pred=pred[:,:,4:] #(B,T,3) where T=1 for many-to-one
+        T_target=target[:,:,4:] #(B,T,3) where T=1 for many-to-one
+
+        #Compute difference between quaternion in degrees
+        quat_diff_deg=utils.quatAngularDiffTorch(q_pred,q_target,convert_to_deg=True) #(B,)
+
+        #Compute Euclidean difference between translations (in meters)
+        trans_diff=T_pred-T_target
+        trans_norm=torch.norm(trans_diff,dim=2) #Size (B,)
+
+        if avgbatch:
+            quat_diff_deg=quat_diff_deg.mean()
+            trans_norm=trans_norm.mean()
+        return quat_diff_deg,trans_norm
+
+def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_type,input_data_modalities):
     seq_chunk=int(seq_chunk)
     seq_len=int(seq_len)
     model.eval()
@@ -35,8 +65,8 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
                 #We remove sequence in batch if entire pose sequence is zero
                 valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
                 if (valid_mask).sum()<2:
-                    del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
-                    del valid_mask
+                    #del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
+                    #del valid_mask
                     #torch.cuda.empty_cache()
                     continue
 
@@ -49,41 +79,58 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
                 valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
                 plane_names=[plane_names[i] for i in valid_mask_indices]
 
-                signal_seq=torch.cat((pose_tensor,force_tensor,imu_tensor),dim=2)   #Concatenate on 3rd dimenion (value dimension)
-                target=pose_tensor[:,-1:,:] #Preserve sequence dimenion, (B,1,7), change this later if doing many-to-many
+                #Handle many-to-one or many-to-many
+                if self.many_to_one:
+                    target=pose_tensor[:,-1:,:]
+                else:
+                    target=pose_tensor #Preserve sequence dimenion, (B,T,7)
+                    
+                ##Only using specified input modalities##                    
+                signal_components = []
 
-                #Initialize the hidden states and memory buffers with zeros
+                if input_data_modalities['is_quat']:
+                    signal_components.append(pose_tensor[:, :, :4])
+                if input_data_modalities['is_trans']:
+                    signal_components.append(pose_tensor[:, :, 4:])
+                if input_data_modalities['is_force']:
+                    signal_components.append(force_tensor)
+                if input_data_modalities['is_gyro']:
+                    signal_components.append(imu_tensor[:, :, :3])
+                if input_data_modalities['is_accel']:
+                    signal_components.append(imu_tensor[:, :, 3:])
                 
+                signal_seq=torch.cat(signal_components,dim=2).to(device)   #Concatenate on 3rd dimenion (value dimension)
+            
 
                 if model_type=='ALIGN':
                     hidden=torch.zeros(model.lstm_layers,us_seq.shape[0],model.lstm_hiddensize,device=device)
                     memory=torch.zeros(model.lstm_layers,us_seq.shape[0],model.lstm_hiddensize,device=device)
-                    pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
-                elif self.model_type=='ALIGN_AUX':
-                    hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
-                    memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
-                    pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                    pred,_,_,_=model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                elif model_type=='ALIGN_AUX':
+                    hidden=torch.zeros(model.lstm_layers,us_seq.shape[0],model.lstm_hiddensize,device=self.device)
+                    memory=torch.zeros(model.lstm_layers,us_seq.shape[0],model.lstm_hiddensize,device=self.device)
+                    pred,_,_,_=model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                     
                 elif model_type=='PROBENET':
-                    pose_seq=signal_seq[:,:,:7]
-                    pred_seq,aux_output,_=self.model(us_seq,pose_seq,pose_seq,pad_mask,seq_slice) #Output is the predicted sequence and the auxiliary output
-                    pred=pred_seq[:,-1:,:]
+                    #pose_seq=signal_seq[:,:,:7]
+                    pred,aux_output=model(us_seq,signal_seq,seq_slice,pad_mask) #Output is the predicted sequence and the auxiliary output
+                    #pred=pred_seq[:,-1:,:]
 
-                    non_nan_mask=~torch.isnan(pred).all(dim=(1,2)) #Checks for NaN values across all sequences, shape (B,)
-                    non_nan_mask&=~torch.isnan(target).all(dim=(1,2)) #Also checks that target is not nan
+                    #non_nan_mask=~torch.isnan(pred).all(dim=(1,2)) #Checks for NaN values across all sequences, shape (B,)
+                    #non_nan_mask&=~torch.isnan(target).all(dim=(1,2)) #Also checks that target is not nan
 
                     #Skip this batch if all sequences are NaNs
-                    if non_nan_mask.sum()==0:
-                        del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
-                        del pose_seq,pred_seq,aux_output,pred,signal_seq,target,non_nan_mask #valid_mask
+                    #if non_nan_mask.sum()==0:
+                     #   del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
+                      #  del pose_seq,pred_seq,aux_output,pred,signal_seq,target,non_nan_mask #valid_mask
                         #torch.cuda.empty_cache()
-                        continue
-                    pred=pred[non_nan_mask,:,:]
-                    target=target[non_nan_mask,:,:]
-                    aux_output=aux_output[non_nan_mask,:,:,:]
-                    us_seq=us_seq[non_nan_mask,:,:,:,:]
-                    non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
-                    plane_names=[plane_names[i] for i in non_nan_indices]
+                       # continue
+                    # pred=pred[non_nan_mask,:,:]
+                    # target=target[non_nan_mask,:,:]
+                    # aux_output=aux_output[non_nan_mask,:,:,:]
+                    # us_seq=us_seq[non_nan_mask,:,:,:,:]
+                    # non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
+                    # plane_names=[plane_names[i] for i in non_nan_indices]
 
                 #Unormalize the translation
                 unormalized_translation_pred=test_loader.dataset.unormalizeTranslationOnGPU(pred[:,:,4:],plane_names,device=device) 
@@ -92,13 +139,13 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
                 unormalized_translation_target=test_loader.dataset.unormalizeTranslationOnGPU(target[:,:,4:],plane_names,device=device)
                 target = torch.cat((target[:,:,:4], unormalized_translation_target), dim=2)
 
-                quat_acc,trans_acc=self.calculateAccuracy(pred,target,avgbatch=True) #Computation on GPU
+                quat_acc,trans_acc=calculateAccuracy(pred,target,avgbatch=True) #Computation on GPU
                 quat_acc=quat_acc.cpu().item()
                 trans_acc=trans_acc.cpu().item()
 
                 #Append validation accuracy as a list to the dictionary, we add all batches across all sequences
-                self.logMetric(test_logger,'quat_acc',seq_slice,quat_acc)
-                self.logMetric(test_logger,'trans_acc',seq_slice,trans_acc)
+                logMetric(test_logger,'quat_acc',seq_slice,quat_acc)
+                logMetric(test_logger,'trans_acc',seq_slice,trans_acc)
 
                 test_quat_acc+=quat_acc
                 test_trans_acc+=trans_acc

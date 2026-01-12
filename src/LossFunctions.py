@@ -127,33 +127,40 @@ class ProbeNetLoss(nn.Module):
         #teacher_output=torch.clamp(teacher_output,min=1.0e-8,max=1.0) #Clamps teacher output to ensure probabilities are within reasonable range
 
         #################Auxiliary Loss################# => This is taken directly from Droste 2020 code
-        aux_output=F.log_softmax(aux_output,-1) #Passes the output through a log(softmax()) layer => size (B,seq_len,1,14)
+        aux_output=F.log_softmax(aux_output,-1) #Passes the output through a log(softmax()) layer => size (B,seq_len,14)
+
+        # Reshape to (B*seq_len, 14)
+        B, seq_len, num_classes = aux_output.shape
+        aux_output_flat = aux_output.view(B*seq_len, num_classes)
+        teacher_output_flat = teacher_output.view(B*seq_len, num_classes)
         #aux_output=torch.clamp(aux_output,-100.0,100.0) #Clamp softmax output to ensure numbers aren't too large
-        aux_output=aux_output.view(aux_output.shape[0]*aux_output.shape[1],aux_output.shape[2],aux_output.shape[3]) #=> size (B*seq_len,1,14)
+        #aux_output=aux_output.view(aux_output.shape[0]*aux_output.shape[1],aux_output.shape[2],aux_output.shape[3]) #=> size (B*seq_len,14)
 
         #Filters out the nan's in img_features and teacher_output, and only uses non nan values to compute auxiliary loss
-        valid_features=(~torch.isnan(teacher_output).any(dim=2)) & (~torch.isnan(aux_output).any(dim=2))
-        valid_features=valid_features.squeeze(1)
-        teacher_output=teacher_output[valid_features,:,:]
-        aux_output=aux_output[valid_features,:,:]
+        valid_features=(~torch.isnan(teacher_output_flat).any(dim=1)) & (~torch.isnan(aux_output_flat).any(dim=1))
+        if valid_features.sum() == 0:
+            aux_loss = torch.tensor(0.0, device=aux_output.device, requires_grad=True)
+        else:
+            teacher_output_flat=teacher_output_flat[valid_features,:]
+            aux_output_flat=aux_output_flat[valid_features,:]
 
-        
-        aux_loss=-1*self.beta*(self.teacher_class_weights*teacher_output*aux_output).sum(-1) #Sums along final dimenion
-        aux_loss=aux_loss.mean(1).mean(0) #Takes mean along each dimension => gives a scalar
+            
+            aux_loss=-1*self.beta*(self.teacher_class_weights*teacher_output_flat*aux_output_flat).sum(-1) #Sums along final dimenion
+            aux_loss=aux_loss.mean() #Takes mean along each dimension => gives a scalar
 
         #################Rotation Loss#################
         #Similarity measure determines: 1-cosine simimlarity
         #Remember cos(theta)=pred dot target/||pred||*||target||
         #Remember that target has already been normalized, we enforce that pred has also been normalized above
         cos_sim=(q_pred_normalized*q_target_normalized).sum(dim=2) #Dot product along final dimenion => gives (B,T)
-        #cos_sim=torch.clamp(cos_sim,-1,1) #Ensures all values are between -1 and 1
+        cos_sim=torch.clamp(cos_sim,-1,1) #Ensures all values are between -1 and 1
         cos_sim=cos_sim.mean() #Mean across all batches and sequences
         sim_loss=self.zeta*(1.0-torch.abs(cos_sim)) #maybe add absolute value about cos_sim
 
         #Norm Loss (enforces normalized quaternion)
         q_pred_norm=torch.norm(q_pred,dim=2,p=2)
         q_pred_norm=q_pred_norm.mean() #Gets the mean norm of q_pred => gives (B,T)
-        norm_loss=self.alpha*(1.0-q_pred_norm)
+        norm_loss=self.alpha*((1.0-q_pred_norm).pow(2))
 
         ###############Translation Loss#################
         trans_diff=T_pred-T_target #T_pred and T_target are already normalized

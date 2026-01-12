@@ -799,10 +799,7 @@ Image Input --> MNet CNN --> Spatial reduction ConcatPool --> CNN output (to aux
 
 class ProbeNet_RW(nn.Module,utils.KwConfigClass):
     def __init__(self,
-                 is_quat=True,
-                 is_trans=True,
-                 is_force=True,
-                 is_imu=True,
+                 input_data_modalities,
                  many_to_one=True,
                  width_mult=0.5,
                  bn_momentum=0.01,
@@ -815,12 +812,11 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
                  use_batchnorm=False,
                  ):
         super().__init__()
-        self.is_quat=is_quat
-        self.is_trans=is_trans
+        self.input_data_modalities=input_data_modalities
         self.many_to_one=many_to_one
         self.scale_rotation=scale_rotation
 
-        concat_dims=is_quat*4+is_trans*3+is_force*3+is_imu*6
+        concat_dims=input_data_modalities['is_quat']*4+input_data_modalities['is_trans']*3+input_data_modalities['is_force']*3+input_data_modalities['is_gyro']*3+input_data_modalities['is_accel']*3
         
         #####Define Image Feature Extractor#####
         self.MNet=MobileNetV2(in_channels=1,width_mult=width_mult,bn_momentum=bn_momentum,pretrain=pretrained_mnet)
@@ -856,7 +852,7 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
             nn.Linear(rnn_hidden_size, rnn_hidden_size, bias=False),
             (nn.BatchNorm1d(rnn_hidden_size,momentum=bn_momentum) if use_batchnorm==True else nn.InstanceNorm1d(rnn_hidden_size,momentum=bn_momentum)),
             nn.ReLU6(inplace=True),
-            nn.Linear(rnn_hidden_size, is_quat*4+is_trans*3), 
+            nn.Linear(rnn_hidden_size,input_data_modalities['is_quat']*4+input_data_modalities['is_trans']*3), 
         ]) #Post-RNN FC Layer (output size )
 
         with torch.no_grad():
@@ -909,11 +905,11 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
 
         #####Passes Through RNN#####
         # Scale the rotation components (quaternion imaginary parts) --> Maybe leave out
-        if self.scale_rotation is not None:
+        if self.scale_rotation is not None and self.input_data_modalities['is_quat']:
             input_signals_scaled = input_signals.clone()
             input_signals_scaled[:, :, 1:4] *= self.scale_rotation  # Scale x,y,z of quaternion
         else:
-            input_signals_scaled = input_signals
+            input_signals_scaled = input_signals.clone()
         
         
         #Pass through the pre_rnn
@@ -942,7 +938,7 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
             fin_output=output #output is (B,seq_len,outputsize)
         
         #Normalize the quaternion part if we are output quaternion
-        if self.is_quat:
+        if self.input_data_modalities['is_quat']:
             quat_normalized = F.normalize(fin_output[:,:,:4], p=2, dim=2)
             fin_output = torch.cat((quat_normalized, fin_output[:,:,4:]), dim=2)
         
