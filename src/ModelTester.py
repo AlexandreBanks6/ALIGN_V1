@@ -43,7 +43,7 @@ def calculateAccuracy(self,pred,target,avgbatch=True):
             trans_norm=trans_norm.mean()
         return quat_diff_deg,trans_norm
 
-def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_type,input_data_modalities):
+def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_type,input_data_modalities,many_to_one=True):
     seq_chunk=int(seq_chunk)
     seq_len=int(seq_len)
     model.eval()
@@ -80,11 +80,11 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
                 plane_names=[plane_names[i] for i in valid_mask_indices]
 
                 #Handle many-to-one or many-to-many
-                if self.many_to_one:
+                if many_to_one:
                     target=pose_tensor[:,-1:,:]
                 else:
                     target=pose_tensor #Preserve sequence dimenion, (B,T,7)
-                    
+
                 ##Only using specified input modalities##                    
                 signal_components = []
 

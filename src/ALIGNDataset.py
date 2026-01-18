@@ -166,9 +166,8 @@ class ALIGNDataset(Dataset):
             ###########File names#########
             #participant directory
             participant_directory=self.data_root+'Phantom_'+str(i)+'\\'   
-                    
             if not os.path.isdir(participant_directory): continue #Continues if the participant directory does not exists
-
+            
             if self.verbose:
                 print(participant_directory) 
 
