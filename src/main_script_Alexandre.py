@@ -23,7 +23,7 @@ from ModelTrainer import ModelTrainer
 import matplotlib.pyplot as plt
 import pandas as pd
 import numpy as np
-from tqdm.notebook import trange, tqdm
+from tqdm import trange, tqdm
 import os
 import random
 
@@ -93,7 +93,7 @@ if __name__=='__main__':
     base_model_name_load='model_PROBENET_Jan19'
 
     ####Data Loader Parameters####
-    n_epochs=80
+    n_epochs=4
     batch_size=4
 
     ####Model Parameters#### 

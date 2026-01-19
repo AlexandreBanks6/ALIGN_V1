@@ -7,7 +7,7 @@ from torchmetrics.functional.pairwise import pairwise_euclidean_distance
 import os
 import random
 
-from tqdm.notebook import trange, tqdm
+from tqdm import trange, tqdm
 import utils
 import time
 import json

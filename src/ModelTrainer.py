@@ -7,7 +7,7 @@ from torchmetrics.functional.pairwise import pairwise_euclidean_distance
 import os
 import random
 
-from tqdm.notebook import trange, tqdm
+from tqdm import trange, tqdm
 import utils
 import time
 import json
@@ -160,12 +160,15 @@ class ModelTrainer(nn.Module):
 
                     #We remove sequence in batch if entire pose sequence is zero
                     valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
-                    
-                    if (valid_mask).sum()< (2 if getattr(self.model,'use_batchnorm',False) else 1): #Skip batches smaller than 2 because batchnorm doesn't work
-                        #del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
-                        #del valid_mask
-                        #torch.cuda.empty_cache()
-                        continue
+                    if self.model_type=='PROBENET':
+                        if (valid_mask).sum()< 2:
+                            continue
+                    else:
+                        if (valid_mask).sum()< (2 if getattr(self.model,'use_batchnorm',False) else 1): #Skip batches smaller than 2 because batchnorm doesn't work
+                            #del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
+                            #del valid_mask
+                            #torch.cuda.empty_cache()
+                            continue
 
                     #We only use valid sequences in batch
                     us_seq=us_seq[valid_mask,:,:,:,:]
@@ -312,6 +315,8 @@ class ModelTrainer(nn.Module):
                     continue
                 train_quat_acc=train_quat_acc/train_total
                 train_trans_acc=train_trans_acc/train_total
+                print('tran_quat_acc: '+str(train_quat_acc))
+                print('train_trans_acc: '+str(train_trans_acc))
                 #Append training accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
                 utils.logMetric(self.training_logger,'quat_acc',seq_slice,train_quat_acc)
                 utils.logMetric(self.training_logger,'trans_acc',seq_slice,train_trans_acc)
