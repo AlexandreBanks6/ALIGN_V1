@@ -106,35 +106,7 @@ class ModelTrainer(nn.Module):
         if self.verbose:
             print(f"Loaded checkpoint from epoch {self.start_epoch}, best validation error: {self.best_valid_loss:.4f}")
 
-    
-    def logMetric(self,logger,metric_type,seq_slice,value):
-        if seq_slice not in logger[metric_type]:
-            logger[metric_type][seq_slice]=[] #Inits the list for that metric and seq slice
-        logger[metric_type][seq_slice].append(value)
-
-    def calculateAccuracy(self,pred,target,avgbatch=True):
-        #Input pred & target are dimenion (B,1,7) for many-to-one or (B,T,7) for many-to-many
-        #This function generalizes for both cases
-
-        #Extract quaternion and translation components
-        q_pred=pred[:,:,:4] #(B,T,4) where T=1 for many-to-one
-        q_target=target[:,:,:4] #(B,T,4) where T=1 for many-to-one
-
-        T_pred=pred[:,:,4:] #(B,T,3) where T=1 for many-to-one
-        T_target=target[:,:,4:] #(B,T,3) where T=1 for many-to-one
-
-        #Compute difference between quaternion in degrees
-        quat_diff_deg=utils.quatAngularDiffTorch(q_pred,q_target,convert_to_deg=True) #(B,)
-
-        #Compute Euclidean difference between translations (in meters)
-        trans_diff=T_pred-T_target
-        trans_norm=torch.norm(trans_diff,dim=2) #Size (B,)
-
-        if avgbatch:
-            quat_diff_deg=quat_diff_deg.mean()
-            trans_norm=trans_norm.mean()
-        return quat_diff_deg,trans_norm
-    
+        
     def getSononetSPPredictions(self,us_seq):
         with torch.no_grad(): #Computes the output of sononet to find auxiliary loss
             img_dim=self.train_loader.dataset.us_framesize #Dimensions of input frames
@@ -293,7 +265,7 @@ class ModelTrainer(nn.Module):
 
 
                     #########Log training loss per epoch per sequence slice and calculate training accuracy
-                    self.logMetric(self.training_logger,'loss',seq_slice,loss.item())
+                    utils.logMetric(self.training_logger,'loss',seq_slice,loss.item())
                     
                     #Detach pred and target from computational graph, still on GPU
                     if self.model_type=='ALIGN':
@@ -317,7 +289,7 @@ class ModelTrainer(nn.Module):
                     unormalized_translation_target=self.train_loader.dataset.unormalizeTranslationOnGPU(target[:,:,4:],plane_names,device=self.device)
                     target = torch.cat((target[:,:,:4], unormalized_translation_target), dim=2)
 
-                    quat_acc,trans_acc=self.calculateAccuracy(pred,target,avgbatch=True) #Accuracy computation on GPU
+                    quat_acc,trans_acc=utils.calculateAccuracy(pred,target,avgbatch=True) #Accuracy computation on GPU
                     train_quat_acc+=quat_acc.cpu().item() #Places accuracy on CPU => item is only valid when it is avgbatch=True above
                     train_trans_acc+=trans_acc.cpu().item()
                     train_total+=1
@@ -341,8 +313,8 @@ class ModelTrainer(nn.Module):
                 train_quat_acc=train_quat_acc/train_total
                 train_trans_acc=train_trans_acc/train_total
                 #Append training accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
-                self.logMetric(self.training_logger,'quat_acc',seq_slice,train_quat_acc)
-                self.logMetric(self.training_logger,'trans_acc',seq_slice,train_trans_acc)
+                utils.logMetric(self.training_logger,'quat_acc',seq_slice,train_quat_acc)
+                utils.logMetric(self.training_logger,'trans_acc',seq_slice,train_trans_acc)
                 #Display training in pbar
             
             #######################Validation##################
@@ -446,7 +418,7 @@ class ModelTrainer(nn.Module):
                             loss=self.loss_fun(pred,target,aux_output,teacher_output)
 
                         #Log validation loss per epoch per sequence slice and calculate training accuracy
-                        self.logMetric(self.valid_logger,'loss',seq_slice,loss.item()) 
+                        utils.logMetric(self.valid_logger,'loss',seq_slice,loss.item()) 
 
                         valid_loss_epoch.append(loss.item()) #Collects losses just for this epoch
 
@@ -457,7 +429,7 @@ class ModelTrainer(nn.Module):
                         unormalized_translation_target=self.valid_loader.dataset.unormalizeTranslationOnGPU(target[:,:,4:],plane_names,device=self.device)
                         target = torch.cat((target[:,:,:4], unormalized_translation_target), dim=2)
 
-                        quat_acc,trans_acc=self.calculateAccuracy(pred,target,avgbatch=True) #Computation on GPU
+                        quat_acc,trans_acc=utils.calculateAccuracy(pred,target,avgbatch=True) #Computation on GPU
                         valid_quat_acc+=quat_acc.cpu().item()
                         valid_trans_acc+=trans_acc.cpu().item()
                         valid_total+=1
@@ -481,8 +453,8 @@ class ModelTrainer(nn.Module):
                     valid_quat_acc=valid_quat_acc/valid_total
                     valid_trans_acc=valid_trans_acc/valid_total
                     #Append validation accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
-                    self.logMetric(self.valid_logger,'quat_acc',seq_slice,valid_quat_acc)
-                    self.logMetric(self.valid_logger,'trans_acc',seq_slice,valid_trans_acc)
+                    utils.logMetric(self.valid_logger,'quat_acc',seq_slice,valid_quat_acc)
+                    utils.logMetric(self.valid_logger,'trans_acc',seq_slice,valid_trans_acc)
 
                     
             

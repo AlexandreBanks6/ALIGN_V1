@@ -82,7 +82,7 @@ if __name__=='__main__':
     PHANTOM_DATA_ROOT='..\\..\\..\\Data\\ALIGN_PhantomData\\'
     validation_split=0.85 #85% of training data is used for training, rest for validation
     US_FRAMESIZE=(156,156)
-    FIXED_SEQUENCE_LENGTH={'AC':18.0,'FL':18.0,'HC':18.0,'TCD':18.0,'BPD':18.0} #in seconds (average total seq length is 18.0 seconds)
+    FIXED_SEQUENCE_LENGTH={'AC':10.0,'FL':16.0,'HC':18.0,'TCD':16.0} #in seconds (average total seq length is 18.0 seconds)
     FILTER_CUTOFF_FREQ=5.0 #Cutoff frequency for low-pass filter applied to signals after resampling (samping should be 2x this value)
     RESAMPLING_FREQ=10.0 #We downsample to 12 Hz (must obey resampling_freq>=filter freq*2)
     
@@ -93,8 +93,8 @@ if __name__=='__main__':
     base_model_name_load='model_PROBENET_Jan19'
 
     ####Data Loader Parameters####
-    n_epochs=100
-    batch_size=2
+    n_epochs=80
+    batch_size=4
 
     ####Model Parameters#### 
     #(More model parameters are in model section)
@@ -131,7 +131,7 @@ if __name__=='__main__':
     ################Parameter Loop###############
     looping_parameter_name='SP' #Name of parameter we are looping, 1) CHANGE THIS
     #Put looping parameter here
-    for plane_name in ['AC','FL','HC','TCD','BPD']: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
+    for plane_name in ['AC','FL','HC','TCD']: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
         looping_parameter=plane_name #Reassign the parameter we are looping for print/save 3) CHANGE THIS
         
         print('=========================')

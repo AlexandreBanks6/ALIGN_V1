@@ -10,6 +10,8 @@ import torch.nn as nn
 import matplotlib.pyplot as plt
 import math
 import json
+from ignite.metrics import SSIM
+import os
 ###########Constants#########
 
 #APPENDAGE_T_PROBE_TRANSLATION=np.array([0.00335,0.16304,0])
@@ -440,9 +442,6 @@ def plotTestAccuracy_VsSeqLen(test_logger,save_file=None,trans_units='cm',seq_cu
     trans_dict = test_logger['trans_acc']
 
     seq_lens = sorted(quat_dict.keys())  # Sorted by input slice
-    print(quat_dict)
-    print(trans_dict)
-    print(seq_lens)
     quat_errs = [quat_dict[seq] for seq in seq_lens]
     trans_errs = [trans_dict[seq] for seq in seq_lens]
     if trans_units=='cm':
@@ -480,6 +479,10 @@ def plotTestAccuracy_VsSeqLen(test_logger,save_file=None,trans_units='cm',seq_cu
 def computeTestStats(test_logger,valid_trans_acc_avg,valid_trans_acc_std,valid_quat_acc_avg,valid_quat_acc_std,save_file=None,trans_units='cm'):
     quat_dict = test_logger['quat_acc']
     trans_dict = test_logger['trans_acc']
+    img_SSIM_dict=test_logger['img_SSIM']
+    img_CC_dict=test_logger['img_CC']
+    img_MSE_dict=test_logger['img_MSE']
+
     seq_lens = sorted(quat_dict.keys())  # Sorted by input slice
 
     #Gets lists of list size: (seq_lens,Bt) where Bt is batch size of testing script
@@ -500,8 +503,27 @@ def computeTestStats(test_logger,valid_trans_acc_avg,valid_trans_acc_std,valid_q
     trans_err_avg=float(np.mean(trans_errs))
     trans_err_std=float(np.std(trans_errs))
 
+    #Image Stats
+    img_SSIMs=[img_SSIM_dict[seq] for seq in seq_lens]
+    img_CCs=[img_CC_dict[seq] for seq in seq_lens]
+    img_MSEs=[img_MSE_dict[seq] for seq in seq_lens]
+
+    img_SSIMs=np.array(img_SSIMs[0],dtype='float32')
+    img_CCs=np.array(img_CCs[0],dtype='float32')
+    img_MSEs=np.array(img_MSEs[0],dtype='float32')
+
+    img_SSIM_avg=float(np.mean(img_SSIMs))
+    img_SSIM_std=float(np.std(img_SSIMs))
+
+    img_CC_avg=float(np.mean(img_CCs))
+    img_CC_std=float(np.std(img_CCs))
+
+    img_MSE_avg=float(np.mean(img_MSEs))
+    img_MSE_std=float(np.std(img_MSEs))
+
     print(f'Test Translation Error: {trans_err_avg:.2f} (STD={trans_err_std:.2f}) {trans_units}')
     print(f'Test Quaternion Error: {quat_err_avg:.2f} (STD={quat_err_std:.2f}) degrees')
+    print(f'Test Image SSIM: {img_SSIM_avg:.2f} (STD={img_SSIM_std:.2f})')
     print(f'Valid Translation Error: {valid_trans_acc_avg:.2f} (STD={valid_trans_acc_std:.2f}) {trans_units}')
     print(f'Valid Quaternion Error: {valid_quat_acc_avg:.2f} (STD={valid_quat_acc_std:.2f}) degrees')
     results_dict={
@@ -509,6 +531,12 @@ def computeTestStats(test_logger,valid_trans_acc_avg,valid_trans_acc_std,valid_q
         'Test Translation STD': trans_err_std,
         'Test Quaternion AVG': quat_err_avg,
         'Test Quaternion STD': quat_err_std,
+        'Test Image SSIM AVG': img_SSIM_avg,
+        'Test Image SSIM STD': img_SSIM_std,
+        'Test Image CC AVG': img_CC_avg,
+        'Test Image CC STD': img_CC_std,
+        'Test Image MSE AVG': img_MSE_avg,
+        'Test Image MSE STD': img_MSE_std,
         'Valid Translation AVG': valid_trans_acc_avg,
         'Valid Translation STD': valid_trans_acc_std,
         'Valid Quaternion AVG': valid_quat_acc_avg,
@@ -537,6 +565,214 @@ def unsharp_mask(image,kernel_size=(5,5),sigma=1.0,amount=1.0,threshold=0):
             np.copyto(sharpened,image,where=low_contrast_mask)
         sharpened=sharpened.astype(np.uint8)
         return sharpened
+
+
+
+def logMetric(logger,metric_type,seq_slice,value):
+        if seq_slice not in logger[metric_type]:
+            logger[metric_type][seq_slice]=[] #Inits the list for that metric and seq slice
+        logger[metric_type][seq_slice].append(value)
+
+
+def calculateAccuracy(pred,target,avgbatch=True):
+        #Input pred & target are dimenion (B,1,7) for many-to-one or (B,T,7) for many-to-many
+        #This function generalizes for both cases
+
+        #Extract quaternion and translation components
+        q_pred=pred[:,:,:4] #(B,T,4) where T=1 for many-to-one
+        q_target=target[:,:,:4] #(B,T,4) where T=1 for many-to-one
+
+        T_pred=pred[:,:,4:] #(B,T,3) where T=1 for many-to-one
+        T_target=target[:,:,4:] #(B,T,3) where T=1 for many-to-one
+
+        #Compute difference between quaternion in degrees
+        quat_diff_deg=quatAngularDiffTorch(q_pred,q_target,convert_to_deg=True) #(B,)
+
+        #Compute Euclidean difference between translations (in meters)
+        trans_diff=T_pred-T_target
+        trans_norm=torch.norm(trans_diff,dim=2) #Size (B,)
+
+        if avgbatch:
+            quat_diff_deg=quat_diff_deg.mean()
+            trans_norm=trans_norm.mean()
+        return quat_diff_deg,trans_norm
+
+def findClosestUSFrame(us_seq,pose_seq,pred_pose,pad_mask):
+    #us_seq: (B,T,C,H,W)
+    #pose_seq: (B,T,7)
+    #pred_pose: (B,1,7) or (B,7) => (B,1,7) in our case typically
+
+    if len(pred_pose.shape)==2:
+        pred_pose=pred_pose.unsqueeze(1) #(B,1,7)
+
+    B,T,C,H,W=us_seq.shape
+    # Extract quaternions and translations
+    q_pred = pred_pose[:, :, :4]  # (B,1,4)
+    t_pred = pred_pose[:, :, 4:]  # (B,1,3)
+    
+    q_seq = pose_seq[:, :, :4]  # (B,T,4)
+    t_seq = pose_seq[:, :, 4:]  # (B,T,3)
+
+    #Compute quaternion angular differences
+    q_pred_expanded = q_pred.expand(B, T, 4)  # (B,T,4)
+    quat_dists = quatAngularDiffTorch(
+        q_pred_expanded, q_seq, convert_to_deg=True
+    )  # (B,T) in degrees
+
+    #Compute translation Euclidean distances
+    t_pred_expanded = t_pred.expand(B, T, 3)  # (B,T,3)
+    trans_diffs = t_seq - t_pred_expanded  # (B,T,3)
+    trans_dists = torch.norm(trans_diffs, dim=2)  # (B,T) in meters
+
+    #Combine the quaternion and translation distance into a single distance metric
+    combined_dists=(1/180)*quat_dists+(1/0.1671)*trans_dists
+
+    # Mask out padded frames (set to infinity)
+    combined_dists = combined_dists.masked_fill(~pad_mask, float('inf'))
+    
+    #Find closest frame index per batch
+    _,closest_indices=torch.min(combined_dists,dim=1) #(B,)
+
+    #Extract the closest us frames
+    closest_us_frames=us_seq[torch.arange(B),closest_indices,:,:,:] #(B,C,H,W)
+
+
+    return closest_us_frames #(B,C,H,W)
+
+def compute_correlation_coefficient(img1,img2):
+    '''
+    img1,img2: (B,C,H,W) tensors in range [0,1]
+    returns: corr: (B,) tensor
+    '''
+    B,C,H,W=img1.shape
+    img1_flat=img1.view(B,-1) #(B,C*H*W)
+    img2_flat=img2.view(B,-1) #(B,C*H*W)
+
+    #Compure means
+    mean1=img1_flat.mean(dim=1,keepdim=True) #(B,1)
+    mean2=img2_flat.mean(dim=1,keepdim=True) #(B,1)
+
+    # Center the data
+    img1_centered = img1_flat - mean1
+    img2_centered = img2_flat - mean2
+
+    #compute correlation
+    numerator=(img1_centered*img2_centered).sum(dim=1) #(B,)
+    denominator=torch.sqrt((img1_centered**2).sum(dim=1)*(img2_centered**2).sum(dim=1)) #(B,)
+    corr=numerator/(denominator+1e-8)   #(B,), avoid devide by zero
+    return corr
+
+def compute_mse(img1, img2):
+    '''
+    img1, img2: (B,C,H,W) tensors in range [0,1]
+    returns: mse: (B,) tensor
+    '''
+    mse = ((img1 - img2) ** 2).mean(dim=[1, 2, 3])  # Average over C,H,W
+    return mse  # (B,)
+
+
+def computeImageStats(closest_us_frames,final_us_frames,device,avgbatch=True):
+    '''
+    closest_us_frames: (B,C,H,W)
+    final_us_frame: (B,C,H,W)
+    '''
+    #Using methods based on: https://arxiv.org/html/2503.14094v1
+    B, C, H, W = closest_us_frames.shape
+
+    #Ensure a [0,1] range for similarity computations
+    if closest_us_frames.max()>1.00:
+        closest_us_frames=closest_us_frames/255.0
+        final_us_frames=final_us_frames/255.0
+
+    #Compute SSIM using Ignite SSIM metric
+    
+    SSIM_metric=SSIM(data_range=1.0,device=device)
+    ssim_values=[]
+
+    #loop for the batches
+    for b in range(B):
+        SSIM_metric.reset()
+        pred = closest_us_frames[b:b+1]
+        target = final_us_frames[b:b+1]
+        SSIM_metric.update((pred, target))
+        ssim_val = SSIM_metric.compute()
+        ssim_values.append(ssim_val)
+    
+    ssim_values=torch.tensor(ssim_values,device=device)
+
+    #Compute Correlation Coefficient
+    corr_values=compute_correlation_coefficient(closest_us_frames,final_us_frames) #(B,)
+    #Compute Mutual Information
+    mse_values=compute_mse(closest_us_frames,final_us_frames) #(B,)
+
+    if avgbatch:
+        ssim_values=ssim_values.mean()
+        corr_values=corr_values.mean()
+        mse_values=mse_values.mean()
+    
+    return ssim_values,corr_values,mse_values
+
+
+
+###############Function To Save The US Images and Predicted Poses###########
+
+def save_test_predictions(pred, target, closest_us_frames, final_us_frames, 
+                          seq_slice,quat_acc,trans_acc,ssim_val,corr_val,mse_val,save_dir='stats//pred_results//',model_name='model'):
+    """
+    Save predictions and images for later analysis
+    
+    Args:
+        pred: (B,1,7) tensor
+        target: (B,1,7) tensor
+        closest_us_frames: (B,C,H,W) tensor
+        final_us_frames: (B,C,H,W) tensor
+        seq_slice: int, current sequence length
+        quat_acc: current quaternion accuracy
+        trans_acc: current translation accuracy
+        save_dir: directory to save file to
+        model_name: the name of the model the testing results are for
+    """
+    save_path=save_dir+model_name+'.pt'
+
+    if not os.path.exists(save_dir):
+        os.makedirs(save_dir)
+    
+    # Load existing data if file exists
+    if os.path.exists(save_path):
+        data = torch.load(save_path)
+    else:
+        data = {
+            'pred': [],
+            'target': [],
+            'closest_us_frames': [],
+            'final_us_frames': [],
+            'quat_acc':[],
+            'trans_acc':[],
+            'seq_slice': [],
+            'ssim_val':[],
+            'corr_val':[],
+            'mse_val':[]
+        }
+    
+    # Append new batch data (move to CPU to save GPU memory)
+    data['pred'].append(pred.cpu())
+    data['target'].append(target.cpu())
+    data['closest_us_frames'].append(closest_us_frames.cpu())
+    data['final_us_frames'].append(final_us_frames.cpu())
+    data['quat_acc'].append(quat_acc)
+    data['trans_acc'].append(trans_acc)
+    data['seq_slice'].append(seq_slice)
+    data['ssim_val'].append(ssim_val)
+    data['corr_val'].append(corr_val)
+    data['mse_val'].append(mse_val)
+
+    
+    # Save updated data
+    torch.save(data, save_path)
+
+
+
+
 
 
 
