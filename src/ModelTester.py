@@ -80,11 +80,15 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
                 valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
                 plane_names=[plane_names[i] for i in valid_mask_indices]
 
+                #Gets the target at the end of the full sequence (not just the seq_slice)
+                pose_tensor_full=data['pose'].to(device, non_blocking=True)
+                pose_tensor_full=pose_tensor_full[valid_mask,:,:] #Apply batch mask
+
                 #Handle many-to-one or many-to-many
                 if many_to_one:
-                    target=pose_tensor[:,-1:,:]
+                    target=pose_tensor_full[:,-1:,:]
                 else:
-                    target=pose_tensor #Preserve sequence dimenion, (B,T,7)
+                    target=pose_tensor_full #Preserve sequence dimenion, (B,T,7)
 
                 ##Only using specified input modalities##                    
                 signal_components = []
@@ -143,8 +147,6 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
                 quat_acc,trans_acc=calculateAccuracy(pred,target,avgbatch=True) #Computation on GPU
                 quat_acc=quat_acc.cpu().item()
                 trans_acc=trans_acc.cpu().item()
-                print('quat_acc'+str(quat_acc))
-                print('trans_acc'+str(trans_acc))
 
                 #Append validation accuracy as a list to the dictionary, we add all batches across all sequences
                 logMetric(test_logger,'quat_acc',seq_slice,quat_acc)

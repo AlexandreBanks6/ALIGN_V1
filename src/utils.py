@@ -477,7 +477,7 @@ def plotTestAccuracy_VsSeqLen(test_logger,save_file=None,trans_units='cm',seq_cu
     if save_file is not None:
         fig.savefig(save_file,format='svg',dpi=600)
 
-def computeTestStats(test_logger,trans_acc_valid,quat_acc_valid,save_file=None,trans_units='cm'):
+def computeTestStats(test_logger,valid_trans_acc_avg,valid_trans_acc_std,valid_quat_acc_avg,valid_quat_acc_std,save_file=None,trans_units='cm'):
     quat_dict = test_logger['quat_acc']
     trans_dict = test_logger['trans_acc']
     seq_lens = sorted(quat_dict.keys())  # Sorted by input slice
@@ -488,7 +488,8 @@ def computeTestStats(test_logger,trans_acc_valid,quat_acc_valid,save_file=None,t
     if trans_units=='cm':
         #Convert from m to cm
         trans_errs=[[val*100 for val in sublist] for sublist in trans_errs]
-        trans_acc_valid=trans_acc_valid*100
+        valid_trans_acc_avg=valid_trans_acc_avg*100
+        valid_trans_acc_std=valid_trans_acc_std*100
 
     quat_errs=np.array(quat_errs[0],dtype='float32')
     trans_errs=np.array(trans_errs[0],dtype='float32')
@@ -501,15 +502,17 @@ def computeTestStats(test_logger,trans_acc_valid,quat_acc_valid,save_file=None,t
 
     print(f'Test Translation Error: {trans_err_avg:.2f} (STD={trans_err_std:.2f}) {trans_units}')
     print(f'Test Quaternion Error: {quat_err_avg:.2f} (STD={quat_err_std:.2f}) degrees')
-    print(f'Valid Translation Error: {trans_acc_valid:.2f} {trans_units}')
-    print(f'Valid Quaternion Error: {quat_acc_valid:.2f} degrees')
+    print(f'Valid Translation Error: {valid_trans_acc_avg:.2f} (STD={valid_trans_acc_std:.2f}) {trans_units}')
+    print(f'Valid Quaternion Error: {valid_quat_acc_avg:.2f} (STD={valid_quat_acc_std:.2f}) degrees')
     results_dict={
         'Test Translation AVG': trans_err_avg,
         'Test Translation STD': trans_err_std,
         'Test Quaternion AVG': quat_err_avg,
         'Test Quaternion STD': quat_err_std,
-        'Valid Translation AVG': trans_acc_valid,
-        'Valid Quaternion AVG': quat_acc_valid
+        'Valid Translation AVG': valid_trans_acc_avg,
+        'Valid Translation STD': valid_trans_acc_std,
+        'Valid Quaternion AVG': valid_quat_acc_avg,
+        'Valid Quaternion STD': valid_quat_acc_std
     }
     if save_file is not None:
         with open(save_file,"w") as f:

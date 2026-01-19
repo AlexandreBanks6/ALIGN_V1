@@ -50,7 +50,7 @@ class ModelTrainer(nn.Module):
             
         self.checkpoint_loadpath=checkpoint_savedir+model_name_load+'.pt' if checkpoint_savedir else None
         self.start_epoch=0
-        self.best_valid_acc=float(10000.0)
+        self.best_valid_loss=float(10000.0)
 
         #####Handles different models
         self.model_type=model_type
@@ -73,21 +73,23 @@ class ModelTrainer(nn.Module):
             self.loadCheckpoint()
     
     #######Checkpointing Methods#######
-    def saveCheckpoint(self,epoch,valid_acc,trans_acc,quat_acc): #Save model to file for checkpointing
+    def saveCheckpoint(self,epoch,valid_loss,trans_acc_avg,trans_acc_std,quat_acc_avg,quat_acc_std): #Save model to file for checkpointing
         if self.checkpoint_savepath is None:
             return #No file name defined
         if not os.path.exists(self.checkpoint_savedir):
             os.makedirs(self.checkpoint_savedir)
-        self.best_valid_acc=valid_acc
+        self.best_valid_loss=valid_loss
         torch.save({
             'epoch':epoch,
             'model_state_dict':self.model.state_dict(),
             'optimizer_state_dict':self.optimizer.state_dict(),
-            'best_valid_acc':self.best_valid_acc,
+            'best_valid_loss':self.best_valid_loss,
             'training_logger':self.training_logger,
             'valid_logger':self.valid_logger,
-            'trans_acc':trans_acc,
-            'quat_acc':quat_acc
+            'trans_acc_avg':trans_acc_avg,
+            'trans_acc_std':trans_acc_std,
+            'quat_acc_avg':quat_acc_avg,
+            'quat_acc_std':quat_acc_std
         },self.checkpoint_savepath)
 
     def loadCheckpoint(self):
@@ -97,12 +99,12 @@ class ModelTrainer(nn.Module):
         self.model.to(self.device)
         self.optimizer.load_state_dict(checkpoint['optimizer_state_dict']) 
         self.start_epoch=checkpoint['epoch']
-        self.best_valid_acc=checkpoint['best_valid_acc']     
+        self.best_valid_loss=checkpoint['best_valid_loss']     
         self.training_logger=checkpoint['training_logger']   
         self.valid_logger=checkpoint['valid_logger']
 
         if self.verbose:
-            print(f"Loaded checkpoint from epoch {self.start_epoch}, best validation error: {self.best_valid_acc:.4f}")
+            print(f"Loaded checkpoint from epoch {self.start_epoch}, best validation error: {self.best_valid_loss:.4f}")
 
     
     def logMetric(self,logger,metric_type,seq_slice,value):
@@ -186,11 +188,11 @@ class ModelTrainer(nn.Module):
 
                     #We remove sequence in batch if entire pose sequence is zero
                     valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
-                    if (valid_mask).sum()<2: #Skip batches smaller than 2 because batchnorm doesn't work
+                    
+                    if (valid_mask).sum()< (2 if getattr(self.model,'use_batchnorm',False) else 1): #Skip batches smaller than 2 because batchnorm doesn't work
                         #del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
                         #del valid_mask
                         #torch.cuda.empty_cache()
-
                         continue
 
                     #We only use valid sequences in batch
@@ -202,11 +204,15 @@ class ModelTrainer(nn.Module):
                     valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
                     plane_names=[plane_names[i] for i in valid_mask_indices]
 
+                    #Gets the target at the end of the full sequence (not just the seq_slice)
+                    pose_tensor_full=data['pose'].to(self.device, non_blocking=True)
+                    pose_tensor_full=pose_tensor_full[valid_mask,:,:] #Apply batch mask
+
                     #Handle many-to-one or many-to-many
                     if self.many_to_one:
-                        target=pose_tensor[:,-1:,:]
+                        target=pose_tensor_full[:,-1:,:]
                     else:
-                        target=pose_tensor #Preserve sequence dimenion, (B,T,7)
+                        target=pose_tensor_full #Preserve sequence dimenion, (B,T,7)
 
 
                     ##Only using specified input modalities##                    
@@ -329,6 +335,7 @@ class ModelTrainer(nn.Module):
                     #torch.cuda.empty_cache()
 
                 #Compute and log training accuracy
+                
                 if train_total==0:
                     continue
                 train_quat_acc=train_quat_acc/train_total
@@ -340,6 +347,7 @@ class ModelTrainer(nn.Module):
             
             #######################Validation##################
             self.model.eval() #Set model to evaluation mode for this epoch
+            valid_loss_epoch = []  # Collect losses for THIS epoch only
             with torch.no_grad():
                 for seq_slice in tqdm(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk),desc="Valid Slice",leave=False): #For validation we loop through the sequence slices in order
                     valid_quat_acc=0.0
@@ -347,7 +355,6 @@ class ModelTrainer(nn.Module):
                     valid_total=0
                     #Iterate through validation data loader
                     for data in tqdm(self.valid_loader, desc="Validation", leave=False):
-
                         us_seq=data['us_frames'][:, :seq_slice,:,:,:].to(self.device, non_blocking=True)
                         pose_tensor=data['pose'][:, :seq_slice,:].to(self.device, non_blocking=True)
                         force_tensor=data['force'][:, :seq_slice,:].to(self.device, non_blocking=True)
@@ -357,6 +364,7 @@ class ModelTrainer(nn.Module):
 
                         #We remove sequence in batch if entire pose sequence is zero
                         valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
+
                         if (valid_mask).sum()==0:
                             # del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
                             # del valid_mask
@@ -372,11 +380,14 @@ class ModelTrainer(nn.Module):
                         valid_mask_indices=valid_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
                         plane_names=[plane_names[i] for i in valid_mask_indices]
 
+                        pose_tensor_full=data['pose'].to(self.device, non_blocking=True)
+                        pose_tensor_full=pose_tensor_full[valid_mask,:,:] #Apply batch mask
+
                         #Handle many-to-one or many-to-many
                         if self.many_to_one:
-                            target=pose_tensor[:,-1:,:]
+                            target=pose_tensor_full[:,-1:,:]
                         else:
-                            target=pose_tensor #Preserve sequence dimenion, (B,T,7)
+                            target=pose_tensor_full #Preserve sequence dimenion, (B,T,7)
 
                         ##Only using specified input modalities##                    
                         signal_components = []
@@ -437,6 +448,8 @@ class ModelTrainer(nn.Module):
                         #Log validation loss per epoch per sequence slice and calculate training accuracy
                         self.logMetric(self.valid_logger,'loss',seq_slice,loss.item()) 
 
+                        valid_loss_epoch.append(loss.item()) #Collects losses just for this epoch
+
                         #Unormalize the translation
                         unormalized_translation_pred=self.valid_loader.dataset.unormalizeTranslationOnGPU(pred[:,:,4:],plane_names,device=self.device) 
                         pred = torch.cat((pred[:,:,:4], unormalized_translation_pred), dim=2)
@@ -460,7 +473,7 @@ class ModelTrainer(nn.Module):
                         #     del signal_seq,target,pred,hidden,memory,aux_output,teacher_output #valid_mask,valid_mask_indices,
 
                         #torch.cuda.empty_cache() #Release unsued GPU cache
-                    
+                   
                     if valid_total==0:
                         continue
 
@@ -476,11 +489,16 @@ class ModelTrainer(nn.Module):
             #We compute the average trans and quat error across all sequences for this epoch, if error is lower (better accuracy) we save this model as a checkpoint
             valid_trans_erors=[self.valid_logger['trans_acc'][s][-1] for s in self.valid_logger['trans_acc']] #Extracts the translation accuracies for this epoch (accuracies across all slices)
             valid_quat_errors=[self.valid_logger['quat_acc'][s][-1] for s in self.valid_logger['quat_acc']]
-            valid_trans_error_avg=sum(valid_trans_erors) / len(valid_trans_erors)
-            valid_quat_error_avg=sum(valid_quat_errors) / len(valid_quat_errors)
-            valid_error_avg=(valid_trans_error_avg+valid_quat_error_avg)/2
-            if valid_error_avg<self.best_valid_acc:
-                self.saveCheckpoint(epoch,valid_error_avg,valid_trans_error_avg,valid_quat_error_avg)
+            valid_trans_error_avg=float(sum(valid_trans_erors) / len(valid_trans_erors))
+            valid_trans_error_std=float((sum((x - valid_trans_error_avg)**2 for x in valid_trans_erors) / len(valid_trans_erors))**0.5)
+
+            valid_quat_error_avg=float(sum(valid_quat_errors) / len(valid_quat_errors))
+            valid_quat_error_std=float((sum((x - valid_quat_error_avg)**2 for x in valid_quat_errors) / len(valid_quat_errors))**0.5)
+            
+            valid_loss_avg=sum(valid_loss_epoch) / len(valid_loss_epoch) #Average validation loss across all sequence slices
+            
+            if valid_loss_avg<self.best_valid_loss:
+                self.saveCheckpoint(epoch,valid_loss_avg,valid_trans_error_avg,valid_trans_error_std,valid_quat_error_avg,valid_quat_error_std)
             
             #Compute average training accuracies across all sequences for this epoch for the progress bar update
             train_trans_erors=[self.training_logger['trans_acc'][s][-1] for s in self.training_logger['trans_acc']] #Extracts the translation accuracies for this epoch (accuracies across all slices)
