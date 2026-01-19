@@ -357,7 +357,7 @@ class ModelTrainer(nn.Module):
 
                         #We remove sequence in batch if entire pose sequence is zero
                         valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
-                        if (valid_mask).sum()<2:
+                        if (valid_mask).sum()==0:
                             # del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
                             # del valid_mask
                             #torch.cuda.empty_cache()

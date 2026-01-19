@@ -14,13 +14,13 @@ import json
 from sononet import SonoNet
 
 
-def logMetric(self,logger,metric_type,seq_slice,value):
+def logMetric(logger,metric_type,seq_slice,value):
         if seq_slice not in logger[metric_type]:
             logger[metric_type][seq_slice]=[] #Inits the list for that metric and seq slice
         logger[metric_type][seq_slice].append(value)
 
 
-def calculateAccuracy(self,pred,target,avgbatch=True):
+def calculateAccuracy(pred,target,avgbatch=True):
         #Input pred & target are dimenion (B,1,7) for many-to-one or (B,T,7) for many-to-many
         #This function generalizes for both cases
 
@@ -49,6 +49,7 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
     model.eval()
     with torch.no_grad():
         pbar=trange(seq_chunk,(seq_len-seq_chunk+1),seq_chunk,leave=False,desc="Sequence")
+        
         for seq_slice in pbar: #For validation we loop through the sequence slices in order
             test_quat_acc=0.0
             test_trans_acc=0.0
@@ -64,7 +65,7 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
 
                 #We remove sequence in batch if entire pose sequence is zero
                 valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
-                if (valid_mask).sum()<2:
+                if (valid_mask).sum()==0:
                     #del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
                     #del valid_mask
                     #torch.cuda.empty_cache()
@@ -142,6 +143,8 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
                 quat_acc,trans_acc=calculateAccuracy(pred,target,avgbatch=True) #Computation on GPU
                 quat_acc=quat_acc.cpu().item()
                 trans_acc=trans_acc.cpu().item()
+                print('quat_acc'+str(quat_acc))
+                print('trans_acc'+str(trans_acc))
 
                 #Append validation accuracy as a list to the dictionary, we add all batches across all sequences
                 logMetric(test_logger,'quat_acc',seq_slice,quat_acc)
@@ -151,12 +154,12 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
                 test_trans_acc+=trans_acc
                 test_total+=1                    
 
-                if model_type=='ALIGN' or model_type=='ALIGN_AUX':
-                    del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
-                    del signal_seq,target,pred,hidden,memory
-                elif model_type=='PROBENET':
-                    del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
-                    del signal_seq,target,pred,aux_output
+                # if model_type=='ALIGN' or model_type=='ALIGN_AUX':
+                #     del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
+                #     del signal_seq,target,pred,hidden,memory
+                # elif model_type=='PROBENET':
+                #     del us_seq, pose_tensor, force_tensor, imu_tensor, pad_mask,plane_names
+                #     del signal_seq,target,pred,aux_output
 
                 #torch.cuda.empty_cache() #Release unsued GPU cache
             if test_total==0:

@@ -440,7 +440,9 @@ def plotTestAccuracy_VsSeqLen(test_logger,save_file=None,trans_units='cm',seq_cu
     trans_dict = test_logger['trans_acc']
 
     seq_lens = sorted(quat_dict.keys())  # Sorted by input slice
-
+    print(quat_dict)
+    print(trans_dict)
+    print(seq_lens)
     quat_errs = [quat_dict[seq] for seq in seq_lens]
     trans_errs = [trans_dict[seq] for seq in seq_lens]
     if trans_units=='cm':
@@ -475,7 +477,7 @@ def plotTestAccuracy_VsSeqLen(test_logger,save_file=None,trans_units='cm',seq_cu
     if save_file is not None:
         fig.savefig(save_file,format='svg',dpi=600)
 
-def computeTestStats(test_logger,save_file=None,trans_units='cm'):
+def computeTestStats(test_logger,trans_acc_valid,quat_acc_valid,save_file=None,trans_units='cm'):
     quat_dict = test_logger['quat_acc']
     trans_dict = test_logger['trans_acc']
     seq_lens = sorted(quat_dict.keys())  # Sorted by input slice
@@ -486,9 +488,10 @@ def computeTestStats(test_logger,save_file=None,trans_units='cm'):
     if trans_units=='cm':
         #Convert from m to cm
         trans_errs=[[val*100 for val in sublist] for sublist in trans_errs]
-    print(quat_errs)
-    quat_errs=np.array(quat_errs,dtype='float32')
-    trans_errs=np.array(trans_errs,dtype='float32')
+        trans_acc_valid=trans_acc_valid*100
+
+    quat_errs=np.array(quat_errs[0],dtype='float32')
+    trans_errs=np.array(trans_errs[0],dtype='float32')
 
     quat_err_avg=float(np.mean(quat_errs))
     quat_err_std=float(np.std(quat_errs))
@@ -496,13 +499,17 @@ def computeTestStats(test_logger,save_file=None,trans_units='cm'):
     trans_err_avg=float(np.mean(trans_errs))
     trans_err_std=float(np.std(trans_errs))
 
-    print(f'Translation Error: {trans_err_avg:.2f} (STD={trans_err_std:.2f}) {trans_units}')
-    print(f'Quaternion Error: {quat_err_avg:.2f} (STD={quat_err_std:.2f}) degrees')
+    print(f'Test Translation Error: {trans_err_avg:.2f} (STD={trans_err_std:.2f}) {trans_units}')
+    print(f'Test Quaternion Error: {quat_err_avg:.2f} (STD={quat_err_std:.2f}) degrees')
+    print(f'Valid Translation Error: {trans_acc_valid:.2f} {trans_units}')
+    print(f'Valid Quaternion Error: {quat_acc_valid:.2f} degrees')
     results_dict={
-        'Translation AVG': trans_err_avg,
-        'Translation STD': trans_err_std,
-        'Quaternion AVG': quat_err_avg,
-        'Quaternion STD': quat_err_std
+        'Test Translation AVG': trans_err_avg,
+        'Test Translation STD': trans_err_std,
+        'Test Quaternion AVG': quat_err_avg,
+        'Test Quaternion STD': quat_err_std,
+        'Valid Translation AVG': trans_acc_valid,
+        'Valid Quaternion AVG': quat_acc_valid
     }
     if save_file is not None:
         with open(save_file,"w") as f:
