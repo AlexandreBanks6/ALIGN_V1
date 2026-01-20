@@ -274,7 +274,7 @@ if __name__=='__main__':
             rnn_layers=1
             rnn_bias=True
             scale_rotation=None #Set to scaling of rotation output if desired
-            use_batchnorm=True #False uses LayerNorm
+            use_batchnorm=False #False uses LayerNorm
             model=Models.ProbeNet_RW(input_data_modalities=INPUT_DATA_MODALITIES,many_to_one=MANY_TO_ONE,width_mult=width_mult,
                                     bn_momentum=bn_momentum,pretrained_mnet=pretrained_mnet,post_cnn_do_p=post_cnn_do_p,rnn_hidden_size=rnn_hidden_size,
                                     rnn_layers=rnn_layers,rnn_bias=rnn_bias,scale_rotation=scale_rotation,use_batchnorm=use_batchnorm).to(device)
