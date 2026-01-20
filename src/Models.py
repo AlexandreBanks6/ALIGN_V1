@@ -841,7 +841,7 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         cnn_num_features = int(self.MNet.out_channels) * 3
         self.pre_rnn=nn.Sequential(*[
             nn.Linear(cnn_num_features,rnn_hidden_size,bias=False),
-            (nn.BatchNorm1d(rnn_hidden_size,momentum=bn_momentum) if use_batchnorm==True else nn.InstanceNorm1d(rnn_hidden_size,momentum=bn_momentum)), 
+            (nn.BatchNorm1d(rnn_hidden_size,momentum=bn_momentum) if use_batchnorm==True else nn.LayerNorm(rnn_hidden_size)), 
             nn.ReLU6(inplace=True),
         ]) #Pre-RNN FC Layer
         #Replace BatchNorm with InstanceNorm if training batch size is small
@@ -857,7 +857,7 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
 
         self.post_rnn = nn.Sequential(*[
             nn.Linear(rnn_hidden_size, rnn_hidden_size, bias=False),
-            (nn.BatchNorm1d(rnn_hidden_size,momentum=bn_momentum) if use_batchnorm==True else nn.InstanceNorm1d(rnn_hidden_size,momentum=bn_momentum)),
+            (nn.BatchNorm1d(rnn_hidden_size,momentum=bn_momentum) if use_batchnorm==True else nn.LayerNorm(rnn_hidden_size)),
             nn.ReLU6(inplace=True),
             nn.Linear(rnn_hidden_size,input_data_modalities['is_quat']*4+input_data_modalities['is_trans']*3), 
         ]) #Post-RNN FC Layer (output size )
@@ -956,6 +956,7 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
             fin_output = torch.cat((quat_normalized, fin_output[:,:,4:]), dim=2)
         
         return fin_output,aux_output
+    
 
 
 

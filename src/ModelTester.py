@@ -42,7 +42,7 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
             test_trans_acc=0.0
             test_total=0
             #Iterate through validation data loader
-            for data in tqdm(test_loader, desc="Testing", leave=False):
+            for data in tqdm(test_loader, desc="Testing", leave=False,mininterval=1.0):
                 us_seq=data['us_frames'][:, :seq_slice,:,:,:].to(device, non_blocking=True)
                 pose_tensor=data['pose'][:, :seq_slice,:].to(device, non_blocking=True)
                 force_tensor=data['force'][:, :seq_slice,:].to(device, non_blocking=True)

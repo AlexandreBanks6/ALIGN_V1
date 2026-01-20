@@ -315,8 +315,8 @@ class ModelTrainer(nn.Module):
                     continue
                 train_quat_acc=train_quat_acc/train_total
                 train_trans_acc=train_trans_acc/train_total
-                print('tran_quat_acc: '+str(train_quat_acc))
-                print('train_trans_acc: '+str(train_trans_acc))
+                #print('tran_quat_acc: '+str(train_quat_acc))
+                #print('train_trans_acc: '+str(train_trans_acc))
                 #Append training accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
                 utils.logMetric(self.training_logger,'quat_acc',seq_slice,train_quat_acc)
                 utils.logMetric(self.training_logger,'trans_acc',seq_slice,train_trans_acc)
@@ -331,7 +331,7 @@ class ModelTrainer(nn.Module):
                     valid_trans_acc=0.0
                     valid_total=0
                     #Iterate through validation data loader
-                    for data in tqdm(self.valid_loader, desc="Validation", leave=False):
+                    for data in tqdm(self.valid_loader, desc="Validation", leave=False,mininterval=1.0):
                         us_seq=data['us_frames'][:, :seq_slice,:,:,:].to(self.device, non_blocking=True)
                         pose_tensor=data['pose'][:, :seq_slice,:].to(self.device, non_blocking=True)
                         force_tensor=data['force'][:, :seq_slice,:].to(self.device, non_blocking=True)

@@ -379,10 +379,12 @@ def plotTrainingLoss(training_logger,save_file=None,seq_cunk_conversion=None): #
     for j in range(i+1, len(axs)):
         axs[j].axis('off')
     plt.tight_layout()
-    plt.show()
+    #plt.show()
+    
 
     if save_file is not None:
         fig.savefig(save_file,format='svg',dpi=600)
+    plt.close(fig)
 
 
 def plotTrainValidAccuracies(training_logger, valid_logger,signal_type='quat_acc',save_file=None,trans_units='cm',seq_cunk_conversion=None): #Plots training and validation accuracies on same plots against epochs, with different plots for difference seq_slices
@@ -431,10 +433,12 @@ def plotTrainValidAccuracies(training_logger, valid_logger,signal_type='quat_acc
         axs[j].axis('off')
 
     plt.tight_layout()
-    plt.show()
+    #plt.show()
+    
 
     if save_file is not None:
         fig.savefig(save_file,format='svg',dpi=600)
+    plt.close(fig)
 
 
 def plotTestAccuracy_VsSeqLen(test_logger,save_file=None,trans_units='cm',seq_cunk_conversion=None):
@@ -471,10 +475,12 @@ def plotTestAccuracy_VsSeqLen(test_logger,save_file=None,trans_units='cm',seq_cu
     axs[1].set_xlabel(seq_title)
     axs[1].set_ylabel('Translation Error ('+trans_units+')')
     plt.tight_layout()
-    plt.show()
+    #plt.show()
+    
 
     if save_file is not None:
         fig.savefig(save_file,format='svg',dpi=600)
+    plt.close(fig)
 
 def computeTestStats(test_logger,valid_trans_acc_avg,valid_trans_acc_std,valid_quat_acc_avg,valid_quat_acc_std,save_file=None,trans_units='cm'):
     quat_dict = test_logger['quat_acc']
@@ -712,63 +718,6 @@ def computeImageStats(closest_us_frames,final_us_frames,device,avgbatch=True):
     
     return ssim_values,corr_values,mse_values
 
-
-
-###############Function To Save The US Images and Predicted Poses###########
-
-def save_test_predictions(pred, target, closest_us_frames, final_us_frames, 
-                          seq_slice,quat_acc,trans_acc,ssim_val,corr_val,mse_val,save_dir='stats//pred_results//',model_name='model'):
-    """
-    Save predictions and images for later analysis
-    
-    Args:
-        pred: (B,1,7) tensor
-        target: (B,1,7) tensor
-        closest_us_frames: (B,C,H,W) tensor
-        final_us_frames: (B,C,H,W) tensor
-        seq_slice: int, current sequence length
-        quat_acc: current quaternion accuracy
-        trans_acc: current translation accuracy
-        save_dir: directory to save file to
-        model_name: the name of the model the testing results are for
-    """
-    save_path=save_dir+model_name+'.pt'
-
-    if not os.path.exists(save_dir):
-        os.makedirs(save_dir)
-    
-    # Load existing data if file exists
-    if os.path.exists(save_path):
-        data = torch.load(save_path)
-    else:
-        data = {
-            'pred': [],
-            'target': [],
-            'closest_us_frames': [],
-            'final_us_frames': [],
-            'quat_acc':[],
-            'trans_acc':[],
-            'seq_slice': [],
-            'ssim_val':[],
-            'corr_val':[],
-            'mse_val':[]
-        }
-    
-    # Append new batch data (move to CPU to save GPU memory)
-    data['pred'].append(pred.cpu())
-    data['target'].append(target.cpu())
-    data['closest_us_frames'].append(closest_us_frames.cpu())
-    data['final_us_frames'].append(final_us_frames.cpu())
-    data['quat_acc'].append(quat_acc)
-    data['trans_acc'].append(trans_acc)
-    data['seq_slice'].append(seq_slice)
-    data['ssim_val'].append(ssim_val)
-    data['corr_val'].append(corr_val)
-    data['mse_val'].append(mse_val)
-
-    
-    # Save updated data
-    torch.save(data, save_path)
 
 
 

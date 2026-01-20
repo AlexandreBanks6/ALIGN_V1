@@ -93,8 +93,8 @@ if __name__=='__main__':
     base_model_name_load='model_PROBENET_Jan19'
 
     ####Data Loader Parameters####
-    n_epochs=4
-    batch_size=4
+    n_epochs=80
+    batch_size=2
 
     ####Model Parameters#### 
     #(More model parameters are in model section)
@@ -164,7 +164,7 @@ if __name__=='__main__':
                                 filter_cutoff_freq=FILTER_CUTOFF_FREQ,
                                 is_resample=True,
                                 resampling_freq=RESAMPLING_FREQ,
-                                show_interp=False,verbose=True) 
+                                show_interp=False,verbose=False) 
 
         valid_data=ALIGNDataset(data_root=PHANTOM_DATA_ROOT,
                                 participants_num=valid_scans,
@@ -186,7 +186,7 @@ if __name__=='__main__':
                                 filter_cutoff_freq=FILTER_CUTOFF_FREQ,
                                 is_resample=True,
                                 resampling_freq=RESAMPLING_FREQ,
-                                show_interp=False,verbose=True) 
+                                show_interp=False,verbose=False) 
 
         test_data=ALIGNDataset(data_root=PHANTOM_DATA_ROOT,
                                 participants_num=test_scans,
@@ -208,7 +208,7 @@ if __name__=='__main__':
                                 filter_cutoff_freq=FILTER_CUTOFF_FREQ,
                                 is_resample=True,
                                 resampling_freq=RESAMPLING_FREQ,
-                                show_interp=False,verbose=True) 
+                                show_interp=False,verbose=False) 
         
 
 
@@ -224,8 +224,8 @@ if __name__=='__main__':
         ###############################Dataloader###############################
         #dataloader params
         #Create data loaders
-        train_loader=DataLoader(dataset=train_data,batch_size=batch_size,shuffle=True,num_workers=0,drop_last=True)#,pin_memory=True) #num_workers=0 works fastest
-        valid_loader=DataLoader(dataset=valid_data,batch_size=batch_size,shuffle=False,num_workers=0)#,pin_memory=True)
+        train_loader=DataLoader(dataset=train_data,batch_size=batch_size,shuffle=True,num_workers=0,drop_last=True,pin_memory=True) #num_workers=0 works fastest
+        valid_loader=DataLoader(dataset=valid_data,batch_size=batch_size,shuffle=False,num_workers=0,pin_memory=True)
 
 
         #############Initialize model and optimizer###########
@@ -274,7 +274,7 @@ if __name__=='__main__':
             rnn_layers=1
             rnn_bias=True
             scale_rotation=None #Set to scaling of rotation output if desired
-            use_batchnorm=False #False uses InstanceNorm1D
+            use_batchnorm=True #False uses LayerNorm
             model=Models.ProbeNet_RW(input_data_modalities=INPUT_DATA_MODALITIES,many_to_one=MANY_TO_ONE,width_mult=width_mult,
                                     bn_momentum=bn_momentum,pretrained_mnet=pretrained_mnet,post_cnn_do_p=post_cnn_do_p,rnn_hidden_size=rnn_hidden_size,
                                     rnn_layers=rnn_layers,rnn_bias=rnn_bias,scale_rotation=scale_rotation,use_batchnorm=use_batchnorm).to(device)
@@ -411,13 +411,13 @@ if __name__=='__main__':
         checkpoint_model=torch.load(checkpoint_path)
         model.load_state_dict(checkpoint_model['model_state_dict'])
         model.to(device)
-        test_logger={'quat_acc':{},'trans_acc':{}} 
+        test_logger={'quat_acc':{},'trans_acc':{},'img_SSIM':{},'img_CC':{},'img_MSE':{}} 
         batch_size_test=1
         seq_chunk_test=int(0.5*RESAMPLING_FREQ)
         test_loader=DataLoader(dataset=test_data,batch_size=batch_size_test,shuffle=False,num_workers=0)#,pin_memory=True)
         test_logger=ModelTester.modelTester(seq_chunk=seq_chunk_test,test_loader=test_loader,model=model,
                                         test_logger=test_logger,device=device,seq_len=train_data.fixed_seq_length[plane_name],
-                                        model_type=model_type,input_data_modalities=INPUT_DATA_MODALITIES,many_to_one=MANY_TO_ONE)
+                                        model_type=model_type,input_data_modalities=INPUT_DATA_MODALITIES,model_name_save=model_name_save,many_to_one=MANY_TO_ONE)
         
         utils.plotTestAccuracy_VsSeqLen(test_logger,save_file=plot_dir_name+'test_error_boxplot'+'.svg',
                                     seq_cunk_conversion=RESAMPLING_FREQ)
