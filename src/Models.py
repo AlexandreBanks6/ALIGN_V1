@@ -278,10 +278,11 @@ class ALIGNLSTM(nn.Module):
         #Only pass final output through activation layer if doing many-to-one
         if self.many_to_one:
             if pad_mask is not None:
+                lstm_output=output[:, -1:, :]  #Take only the final time step (B,1,outputsize)
                 #Find the first valid (non-padded) position (which has seen the full sequence after flip-unflip)
-                first_valid_idx=pad_mask.argmax(dim=1) #Index of the first valid position
-                lstm_output=output[torch.arange(B),first_valid_idx,:]
-                lstm_output=lstm_output.unsqueeze(1) #(B,1,outputsize)
+                # first_valid_idx=pad_mask.argmax(dim=1) #Index of the first valid position
+                # lstm_output=output[torch.arange(B),first_valid_idx,:]
+                # lstm_output=lstm_output.unsqueeze(1) #(B,1,outputsize)
             else:
                 lstm_output=output[:,0:1,:] #lstm_output is (B,1,outputsize) because we preserve sequence dimension
         else:
@@ -940,13 +941,14 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         output=output.view(B,SEQ_LEN,-1) #(B,seq_len,outputsize)
 
         if self.many_to_one:
-            if pad_mask is not None:
-                #Find the first valid (non-padded) position (which has seen the full sequence after flip-unflip)
-                first_valid_idx=pad_mask.argmax(dim=1) #Index of the first valid position
-                fin_output=output[torch.arange(B),first_valid_idx,:]
-                fin_output=fin_output.unsqueeze(1) #(B,1,outputsize)
-            else:
-                fin_output=output[:,0:1,:] #lstm_output is (B,1,outputsize) because we preserve sequence dimension
+            fin_output=output[:, -1:, :]  #Take only the final time step (B,1,outputsize)
+            # if pad_mask is not None:
+            #     #Find the first valid (non-padded) position (which has seen the full sequence after flip-unflip)
+            #     first_valid_idx=pad_mask.argmax(dim=1) #Index of the first valid position
+            #     fin_output=output[torch.arange(B),first_valid_idx,:]
+            #     fin_output=fin_output.unsqueeze(1) #(B,1,outputsize)
+            # else:
+            #     fin_output=output[:,0:1,:] #lstm_output is (B,1,outputsize) because we preserve sequence dimension
         else:
             fin_output=output #output is (B,seq_len,outputsize)
         

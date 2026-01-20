@@ -140,14 +140,14 @@ class ModelTrainer(nn.Module):
             #seq_slices=list(range(self.seq_chunk-2*(self.seq_chunk+1),self.seq_len-self.seq_chunk+1,self.seq_chunk)) => for testing only
             random.shuffle(seq_slices) #Randomly shuffles the sequence slices that we loop through
 
-            for seq_slice in tqdm(seq_slices,desc="Train Slice",leave=False):
+            for seq_slice in tqdm(seq_slices,desc="Train Slice",leave=False,mininterval=1.0):
 
                 train_quat_acc=0.0
                 train_trans_acc=0.0
                 train_total=0
 
                 #Loops through the training loader
-                for data in tqdm(self.train_loader, desc="Training", leave=False):
+                for data in tqdm(self.train_loader, desc="Training", leave=False,mininterval=1.0):
 
                     us_seq=data['us_frames'][:, :seq_slice,:,:,:].to(self.device, non_blocking=True)
                     pose_tensor=data['pose'][:, :seq_slice,:].to(self.device, non_blocking=True)
@@ -326,7 +326,7 @@ class ModelTrainer(nn.Module):
             self.model.eval() #Set model to evaluation mode for this epoch
             valid_loss_epoch = []  # Collect losses for THIS epoch only
             with torch.no_grad():
-                for seq_slice in tqdm(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk),desc="Valid Slice",leave=False): #For validation we loop through the sequence slices in order
+                for seq_slice in tqdm(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk),desc="Valid Slice",mininterval=1.0,leave=False): #For validation we loop through the sequence slices in order
                     valid_quat_acc=0.0
                     valid_trans_acc=0.0
                     valid_total=0
