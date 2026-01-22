@@ -630,8 +630,8 @@ def findClosestUSFrame(us_seq,pose_seq,pred_pose,pad_mask):
     trans_diffs = t_seq - t_pred_expanded  # (B,T,3)
     trans_dists = torch.norm(trans_diffs, dim=2)  # (B,T) in meters
 
-    #Combine the quaternion and translation distance into a single distance metric
-    combined_dists=(1/180)*quat_dists+(1/0.1671)*trans_dists
+    #Combine the quaternion and translation distance into a single distance metric (normalized based on range of sonographer motion)
+    combined_dists=(1/89.38)*quat_dists+(1/0.1671)*trans_dists
 
     # Mask out padded frames (set to infinity)
     combined_dists = combined_dists.masked_fill(~pad_mask, float('inf'))
