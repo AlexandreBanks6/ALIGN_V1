@@ -927,7 +927,8 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         rnn_input=torch.cat((im_feat_pre_rnn,input_signals_scaled),dim=2) # (B,seq_len,rnn_hidden_size+concat_dims)
         rnn_input=rnn_input.unsqueeze(3).unsqueeze(4) #(B,seq_len,rnn_hiddensize,1,1) (match what ConvGRU expects)
         rnn_input_flipped=torch.flip(rnn_input,[1]) #(B,seq_len,rnn_hiddensize,1,1)
-        
+        #!!!!!!!!!Make sure to change rnn_input to rnn_input_flipped below if uncommenting the flip!!!!!!!!
+
         rot_h0_batch = self.rot_h0.expand(
                 (-1, B, -1, -1, -1)).contiguous() #(num_layers,B,num_features,1,1)
         rot_h0_list=list(torch.unbind(rot_h0_batch,dim=0)) #Convert to list of tensors for ConvGRU
@@ -941,14 +942,14 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         output=output.view(B,SEQ_LEN,-1) #(B,seq_len,outputsize)
 
         if self.many_to_one:
-            #fin_output=output[:, -1:, :]  #Take only the final time step (B,1,outputsize)
-            if pad_mask is not None:
-                #Find the first valid (non-padded) position (which has seen the full sequence after flip-unflip)
-                first_valid_idx=pad_mask.argmax(dim=1) #Index of the first valid position
-                fin_output=output[torch.arange(B),first_valid_idx,:]
-                fin_output=fin_output.unsqueeze(1) #(B,1,outputsize)
-            else:
-                fin_output=output[:,0:1,:] #lstm_output is (B,1,outputsize) because we preserve sequence dimension
+            fin_output=output[:, -1:, :]  #Take only the final time step (B,1,outputsize)
+            # if pad_mask is not None:
+            #     #Find the first valid (non-padded) position (which has seen the full sequence after flip-unflip)
+            #     first_valid_idx=pad_mask.argmax(dim=1) #Index of the first valid position
+            #     fin_output=output[torch.arange(B),first_valid_idx,:]
+            #     fin_output=fin_output.unsqueeze(1) #(B,1,outputsize)
+            # else:
+            #     fin_output=output[:,0:1,:] #lstm_output is (B,1,outputsize) because we preserve sequence dimension
         else:
             fin_output=output #output is (B,seq_len,outputsize)
         

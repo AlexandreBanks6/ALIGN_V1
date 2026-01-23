@@ -156,7 +156,8 @@ class ModelTrainer(nn.Module):
                     pad_mask=data['pad_mask'][:, :seq_slice].to(self.device, non_blocking=True).bool().long() #(B,seq_len)
                     plane_names=data['plane_name'] #Don't cast the plane names to the GPU, just need it for unormalization to get correct stats to use
                     #participant_name=data['participant_name']
-
+                    print(pose_tensor)
+                    
                     #We remove sequence in batch if entire pose sequence is zero
                     valid_mask=(pose_tensor.abs().sum(dim=(1,2))>1e-4)
                     if self.model_type=='PROBENET':
