@@ -891,7 +891,7 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
 
             return torch.cat(output, dim=1)
     
-    def forward(self,input_images,input_signals,seq_len,pad_mask=None):
+    def forward(self,input_images,input_signals,seq_len,pad_mask=None,hidden_in=None):
         '''
         input_images: (B,seq_len,imagechannels_in,input_imagedim,input_imagedim)
         input_signals: (B,seq_len,N) where N is the # of input modality signals
@@ -901,15 +901,15 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         #####Passes Through MobileNet#####
         aux_output=None #Initializes auxiliary output
         B,SEQ_LEN,C,H,W=input_images.shape
-        input_images_reshaped=input_images.view(B*SEQ_LEN,C,H,W)
+        input_images_reshaped=input_images.reshape(B*SEQ_LEN,C,H,W)
         mnet_output=self.MNet(input_images_reshaped) #(B*seq_len,features,H',W')
         mnet_output=self.post_MNet(mnet_output) #(B*seq_len,features,1,1)
-        mnet_output_flat=mnet_output.view(B,SEQ_LEN,-1) #(B,seq_len,features*3)
+        mnet_output_flat=mnet_output.reshape(B,SEQ_LEN,-1) #(B,seq_len,features*3)
         
         #Use only the average pool part for the auxiliary ouput
         mnet_output_for_aux = mnet_output_flat[:, :, :self.MNet.out_channels]  # (B, seq_len, features)
-        aux_output=self.sp_classifier(mnet_output_for_aux.view(B*SEQ_LEN,-1)) #(B*seq_len,14)
-        aux_output=aux_output.view(B,SEQ_LEN,-1) #(B,seq_len,14)
+        aux_output=self.sp_classifier(mnet_output_for_aux.reshape(B*SEQ_LEN,-1)) #(B*seq_len,14)
+        aux_output=aux_output.reshape(B,SEQ_LEN,-1) #(B,seq_len,14)
 
         #####Passes Through RNN#####
         # Scale the rotation components (quaternion imaginary parts) --> Maybe leave out
@@ -921,25 +921,29 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         
         
         #Pass through the pre_rnn
-        im_feat_pre_rnn =self.pre_rnn(mnet_output_flat.view(B*SEQ_LEN,-1)) #(B*seq_len,rnn_hiddensize)
-        im_feat_pre_rnn=im_feat_pre_rnn.view(B,SEQ_LEN,-1) #(B,seq_len,rnn_hiddensize)
+        im_feat_pre_rnn =self.pre_rnn(mnet_output_flat.reshape(B*SEQ_LEN,-1)) #(B*seq_len,rnn_hiddensize)
+        im_feat_pre_rnn=im_feat_pre_rnn.reshape(B,SEQ_LEN,-1) #(B,seq_len,rnn_hiddensize)
 
         rnn_input=torch.cat((im_feat_pre_rnn,input_signals_scaled),dim=2) # (B,seq_len,rnn_hidden_size+concat_dims)
         rnn_input=rnn_input.unsqueeze(3).unsqueeze(4) #(B,seq_len,rnn_hiddensize,1,1) (match what ConvGRU expects)
         rnn_input_flipped=torch.flip(rnn_input,[1]) #(B,seq_len,rnn_hiddensize,1,1)
         #!!!!!!!!!Make sure to change rnn_input to rnn_input_flipped below if uncommenting the flip!!!!!!!!
 
-        rot_h0_batch = self.rot_h0.expand(
-                (-1, B, -1, -1, -1)).contiguous() #(num_layers,B,num_features,1,1)
-        rot_h0_list=list(torch.unbind(rot_h0_batch,dim=0)) #Convert to list of tensors for ConvGRU
-        rnn_output,_=self.rnn(rnn_input_flipped,rot_h0_list)
+        if hidden_in is None:
+            rot_h0_batch = self.rot_h0.expand(
+                    (-1, B, -1, -1, -1)).contiguous() #(num_layers,B,num_features,1,1)
+            rot_h0_list=list(torch.unbind(rot_h0_batch,dim=0)) #Convert to list of tensors for ConvGRU
+        else:
+            rot_h0_list=hidden_in
+        
+        rnn_output,hidden_out=self.rnn(rnn_input_flipped,rot_h0_list)
         
         rnn_output=torch.flip(rnn_output,[1]) #unflip; (B,seq_len,rnn_hiddensize,1,1) 
         rnn_output = rnn_output.squeeze(4).squeeze(3) #(B,seq_len,rnn_hiddensize)
         
         #Pass through final FC layer
-        output=self.post_rnn(rnn_output.view(B*SEQ_LEN,-1)) #(B*seq_len,outputsize) (outputsize=is_quat*4+is_trans*3)
-        output=output.view(B,SEQ_LEN,-1) #(B,seq_len,outputsize)
+        output=self.post_rnn(rnn_output.reshape(B*SEQ_LEN,-1)) #(B*seq_len,outputsize) (outputsize=is_quat*4+is_trans*3)
+        output=output.reshape(B,SEQ_LEN,-1) #(B,seq_len,outputsize)
 
         if self.many_to_one:
             fin_output=output[:, -1:, :]  #Take only the final time step (B,1,outputsize)
@@ -958,7 +962,7 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
             quat_normalized = F.normalize(fin_output[:,:,:4], p=2, dim=2)
             fin_output = torch.cat((quat_normalized, fin_output[:,:,4:]), dim=2)
         
-        return fin_output,aux_output
+        return fin_output,aux_output,hidden_out
     
 
 

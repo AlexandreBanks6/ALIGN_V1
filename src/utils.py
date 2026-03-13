@@ -372,7 +372,7 @@ def plotTrainingLoss(training_logger,save_file=None,seq_cunk_conversion=None): #
             axs[i].set_title(f"Loss vs. Seq Slice: {float(seq_slice)/seq_cunk_conversion} (s)")
         else:
             axs[i].set_title(f"Loss vs. Seq Slice: {seq_slice} (samples)")
-        axs[i].set_xlabel("Epoch x Batch")
+        axs[i].set_xlabel("Training Step")
         axs[i].set_ylabel("Loss")
     
     #Turn off any extra plots in the subplots
