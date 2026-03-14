@@ -90,8 +90,8 @@ if __name__=='__main__':
     seq_chunk=int(2.0*RESAMPLING_FREQ) #We pass different length chunks of a sequence and get model to predict final pose based on that
 
     ####Checkpoint Save/Load Names####
-    base_model_name_save='model_PROBENET_Mar13' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
-    base_model_name_load='model_PROBENET_Mar13'
+    base_model_name_save='model_PROBENET_Mar14' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
+    base_model_name_load='model_PROBENET_Mar14'
 
     ####Data Loader Parameters####
     n_epochs=80
@@ -115,22 +115,24 @@ if __name__=='__main__':
 
     ##############Random Seed and Test/Train/Valid Split##############
     random_seed=42
+    torch.manual_seed(random_seed)
+    torch.cuda.manual_seed_all(random_seed)
+    random.seed(random_seed)
+    np.random.seed(random_seed)
+    
+
     trainval_scans=[x for x in range(15,90)] #if x not in [37,39]] #ignores certain scans (39 because it seemed to cause problems for ProbeNet memory)
     test_scans=[x for x in range(90,101)]
 
 
     valid_size=int(len(trainval_scans)*(1-validation_split)) #Number of scans that will be used in validation
-    random.seed(random_seed)
     valid_scans=random.sample(trainval_scans,valid_size)
     train_scans=[x for x in trainval_scans if x not in valid_scans]
-
-    np.random.seed(random_seed)
-    torch.manual_seed(random_seed)
 
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWFormats_Format1' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWFormats_Format3' #Name of parameter we are looping, 1) CHANGE THIS
     #Put looping parameter here
     #for plane_name in ['AC','FL','HC','TCD']: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
     looping_parameter='_V1' #Reassign the parameter we are looping for print/save 3) CHANGE THIS
