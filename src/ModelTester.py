@@ -74,7 +74,7 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
             else:
                 target=pose_tensor_full #Preserve sequence dimenion, (B,T,7)
 
-            hidden_state = None  # Initialize hidden state for PROBENET
+            #hidden_state = None  # Initialize hidden state for PROBENET
             #prev_slice = 0  # Initialize previous slice for PROBENET
             for seq_slice in tqdm(seq_slices,desc="Sequence", leave=False,mininterval=1.0):
                 # Slice the tensors for the current sequence slice
@@ -111,7 +111,7 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
                     
                 elif model_type=='PROBENET':
                     #pose_seq=signal_seq[:,:,:7]
-                    pred,aux_output,hidden_state=model(us_seq,signal_seq,seq_slice,pad_mask,hidden_in=hidden_state) #Output is the predicted sequence and the auxiliary output
+                    pred,aux_output,_=model(us_seq,signal_seq,seq_slice,pad_mask,hidden_in=None) #Output is the predicted sequence and the auxiliary output
                     #hidden_state = [h.detach() for h in hidden_state]
                     #pred=pred_seq[:,-1:,:]
 
