@@ -380,7 +380,7 @@ class ModelTrainer(nn.Module):
                     else:
                         target=pose_tensor_full #Preserve sequence dimenion, (B,T,7)
 
-                    #hidden_state=None
+                    hidden_state=None
                     prev_slice=0
                     for seq_slice in tqdm(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk),desc="Valid Slice",mininterval=1.0,leave=False): #For validation we loop through the sequence slices in order
                     # valid_quat_acc=0.0
@@ -426,7 +426,7 @@ class ModelTrainer(nn.Module):
                             loss=self.loss_fun(pred,target,img_features,teacher_output)
                         elif self.model_type=='PROBENET':
                             #pose_seq=signal_seq[:,:,:7]
-                            pred,aux_output,_=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=None) #Output is the predicted and the auxiliary output
+                            pred,aux_output,hidden_state=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=hidden_state) #Output is the predicted and the auxiliary output
                             #pred=pred_seq[:,-1:,:] #(B,1,7)
 
                             ############Handle NaN's in the prediction#############
@@ -451,9 +451,9 @@ class ModelTrainer(nn.Module):
                             loss=self.loss_fun(pred,target,aux_output,teacher_output)
 
                         if torch.isnan(loss):
-                            # if self.model_type=='PROBENET':
-                            #     hidden_state=None #Reset hidden state
-                            #prev_slice=seq_slice #Update previous slice for next iteration
+                            if self.model_type=='PROBENET':
+                                hidden_state=None #Reset hidden state
+                            prev_slice=seq_slice #Update previous slice for next iteration
                             continue
 
                         #Log validation loss per epoch per sequence slice and calculate training accuracy
@@ -494,7 +494,7 @@ class ModelTrainer(nn.Module):
                         #Append validation accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
                         utils.logMetric(self.valid_logger,'quat_acc',seq_slice,quat_acc.cpu().item())
                         utils.logMetric(self.valid_logger,'trans_acc',seq_slice,trans_acc.cpu().item())
-                        #prev_slice=seq_slice #Update previous slice for next iteration
+                        prev_slice=seq_slice #Update previous slice for next iteration
 
                     
             

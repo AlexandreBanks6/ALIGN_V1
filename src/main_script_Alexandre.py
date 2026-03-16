@@ -90,8 +90,8 @@ if __name__=='__main__':
     seq_chunk=int(2.0*RESAMPLING_FREQ) #We pass different length chunks of a sequence and get model to predict final pose based on that
 
     ####Checkpoint Save/Load Names####
-    base_model_name_save='model_PROBENET_Mar15' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
-    base_model_name_load='model_PROBENET_Mar15'
+    base_model_name_save='model_PROBENET_Mar16' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
+    base_model_name_load='model_PROBENET_Mar16'
 
     ####Data Loader Parameters####
     n_epochs=80
@@ -132,7 +132,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWFormats_Format6' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWFormats_Format7' #Name of parameter we are looping, 1) CHANGE THIS
     #Put looping parameter here
     #for plane_name in ['AC','FL','HC','TCD']: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
     looping_parameter='_V1' #Reassign the parameter we are looping for print/save 3) CHANGE THIS
