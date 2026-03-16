@@ -453,7 +453,7 @@ class ModelTrainer(nn.Module):
                         if torch.isnan(loss):
                             # if self.model_type=='PROBENET':
                             #     hidden_state=None #Reset hidden state
-                            #prev_slice=seq_slice #Update previous slice for next iteration
+                            prev_slice=seq_slice #Update previous slice for next iteration
                             continue
 
                         #Log validation loss per epoch per sequence slice and calculate training accuracy
@@ -494,7 +494,7 @@ class ModelTrainer(nn.Module):
                         #Append validation accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
                         utils.logMetric(self.valid_logger,'quat_acc',seq_slice,quat_acc.cpu().item())
                         utils.logMetric(self.valid_logger,'trans_acc',seq_slice,trans_acc.cpu().item())
-                        #prev_slice=seq_slice #Update previous slice for next iteration
+                        prev_slice=seq_slice #Update previous slice for next iteration
 
                     
             
