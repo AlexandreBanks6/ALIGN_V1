@@ -136,10 +136,15 @@ class ModelTrainer(nn.Module):
             self.model.train() #Sets model to training mode
 
             #Gets a random permutation of the sequence slices and we loop through each per epoch
+            #seq_slices=list(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
+            
             #seq_slices = list(range(self.seq_chunk, self.seq_len + 1, self.seq_chunk))
-            seq_slices=list(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
             #seq_slices=list(range(self.seq_chunk-2*(self.seq_chunk+1),self.seq_len-self.seq_chunk+1,self.seq_chunk)) => for testing only
             #random.shuffle(seq_slices) #Randomly shuffles the sequence slices that we loop through
+
+            #seq_slices are now a random set of offsets rather than using a fixed seq_chunk 
+            seq_chunk_rand=random.randint(0,self.seq_chunk-1) #Random offset for sequence slices, between 0 and seq_chunk-1
+            seq_slices=list(range(seq_chunk_rand+self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk))
             #Loops through the training loader
             for data in tqdm(self.train_loader, desc="Training", leave=False,mininterval=1.0):
 
@@ -426,7 +431,7 @@ class ModelTrainer(nn.Module):
                             loss=self.loss_fun(pred,target,img_features,teacher_output)
                         elif self.model_type=='PROBENET':
                             #pose_seq=signal_seq[:,:,:7]
-                            pred,aux_output,hidden_state=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=hidden_state) #Output is the predicted and the auxiliary output
+                            pred,aux_output,_=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=None) #Output is the predicted and the auxiliary output
                             #pred=pred_seq[:,-1:,:] #(B,1,7)
 
                             ############Handle NaN's in the prediction#############
@@ -451,9 +456,9 @@ class ModelTrainer(nn.Module):
                             loss=self.loss_fun(pred,target,aux_output,teacher_output)
 
                         if torch.isnan(loss):
-                            if self.model_type=='PROBENET':
-                                hidden_state=None #Reset hidden state
-                            prev_slice=seq_slice #Update previous slice for next iteration
+                            # if self.model_type=='PROBENET':
+                            #     hidden_state=None #Reset hidden state
+                            #prev_slice=seq_slice #Update previous slice for next iteration
                             continue
 
                         #Log validation loss per epoch per sequence slice and calculate training accuracy
@@ -494,7 +499,7 @@ class ModelTrainer(nn.Module):
                         #Append validation accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
                         utils.logMetric(self.valid_logger,'quat_acc',seq_slice,quat_acc.cpu().item())
                         utils.logMetric(self.valid_logger,'trans_acc',seq_slice,trans_acc.cpu().item())
-                        prev_slice=seq_slice #Update previous slice for next iteration
+                        #prev_slice=seq_slice #Update previous slice for next iteration
 
                     
             

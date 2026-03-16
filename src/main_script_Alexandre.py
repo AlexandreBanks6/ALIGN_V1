@@ -132,7 +132,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWFormats_Format7' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWFormats_Format8' #Name of parameter we are looping, 1) CHANGE THIS
     #Put looping parameter here
     #for plane_name in ['AC','FL','HC','TCD']: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
     looping_parameter='_V1' #Reassign the parameter we are looping for print/save 3) CHANGE THIS
