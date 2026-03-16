@@ -182,7 +182,7 @@ class ModelTrainer(nn.Module):
 
 
                 #Initialize hidden stat for sequence
-                #hidden_state=None
+                hidden_state=None
                 prev_slice=0 #Just leave as 0 and don't update it then we get full seq_slice from 0:seq_slice
                 #train_quat_acc=0.0
                 #train_trans_acc=0.0
@@ -231,7 +231,7 @@ class ModelTrainer(nn.Module):
                     elif self.model_type=='PROBENET':
                         #print('Entered Model Evaluation')
                         #pose_seq=signal_seq[:,:,:7]
-                        pred,aux_output,_=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=None) #Output is the predicted sequence and the auxiliary output                        
+                        pred,aux_output,hidden_state=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=hidden_state) #Output is the predicted sequence and the auxiliary output                        
 
                         #pred=pred_seq[:,-1:,:]
 
@@ -261,16 +261,16 @@ class ModelTrainer(nn.Module):
                     #Backprop
                     if torch.isnan(loss):
                         self.optimizer.zero_grad()
-                        # if self.model_type=='PROBENET':
-                        #     hidden_state=None #Reset hidden state
+                        if self.model_type=='PROBENET':
+                            hidden_state=None #Reset hidden state
                         prev_slice=seq_slice #Update previous slice for next iteration
                         continue
                     else:
                         self.optimizer.zero_grad()
                         loss.backward()
                         self.optimizer.step()
-                        # if self.model_type=='PROBENET':
-                        #     hidden_state=[h.detach() for h in hidden_state]
+                        if self.model_type=='PROBENET':
+                            hidden_state=[h.detach() for h in hidden_state]
 
                     
                     #Detach pred and target from computational graph, still on GPU
@@ -453,7 +453,7 @@ class ModelTrainer(nn.Module):
                         if torch.isnan(loss):
                             # if self.model_type=='PROBENET':
                             #     hidden_state=None #Reset hidden state
-                            prev_slice=seq_slice #Update previous slice for next iteration
+                            #prev_slice=seq_slice #Update previous slice for next iteration
                             continue
 
                         #Log validation loss per epoch per sequence slice and calculate training accuracy
@@ -494,7 +494,7 @@ class ModelTrainer(nn.Module):
                         #Append validation accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
                         utils.logMetric(self.valid_logger,'quat_acc',seq_slice,quat_acc.cpu().item())
                         utils.logMetric(self.valid_logger,'trans_acc',seq_slice,trans_acc.cpu().item())
-                        prev_slice=seq_slice #Update previous slice for next iteration
+                        #prev_slice=seq_slice #Update previous slice for next iteration
 
                     
             
