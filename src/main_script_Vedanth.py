@@ -82,6 +82,7 @@ if __name__=='__main__':
     PHANTOM_DATA_ROOT='..\\..\\..\\Data\\ALIGN_PhantomData\\'
     validation_split=0.85 #85% of training data is used for training, rest for validation
     US_FRAMESIZE=(156,156)
+    PLANE_NAME='HC' #This is worst performing SP
     FIXED_SEQUENCE_LENGTH={'AC':10.0,'FL':16.0,'HC':18.0,'TCD':16.0} #in seconds (average total seq length is 18.0 seconds)
     FILTER_CUTOFF_FREQ=5.0 #Cutoff frequency for low-pass filter applied to signals after resampling (samping should be 2x this value)
     RESAMPLING_FREQ=10.0 #We downsample to 12 Hz (must obey resampling_freq>=filter freq*2)
@@ -89,8 +90,8 @@ if __name__=='__main__':
     seq_chunk=int(2.0*RESAMPLING_FREQ) #We pass different length chunks of a sequence and get model to predict final pose based on that
 
     ####Checkpoint Save/Load Names####
-    base_model_name_save='model_PROBENET_Jan19' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
-    base_model_name_load='model_PROBENET_Jan19'
+    base_model_name_save='model_PROBENET_Mar17' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
+    base_model_name_load='model_PROBENET_Mar17'
 
     ####Data Loader Parameters####
     n_epochs=80
@@ -114,25 +115,28 @@ if __name__=='__main__':
 
     ##############Random Seed and Test/Train/Valid Split##############
     random_seed=42
+    torch.manual_seed(random_seed)
+    torch.cuda.manual_seed_all(random_seed)
+    random.seed(random_seed)
+    np.random.seed(random_seed)
+    
+
     trainval_scans=[x for x in range(15,90)] #if x not in [37,39]] #ignores certain scans (39 because it seemed to cause problems for ProbeNet memory)
     test_scans=[x for x in range(90,101)]
 
 
     valid_size=int(len(trainval_scans)*(1-validation_split)) #Number of scans that will be used in validation
-    random.seed(random_seed)
     valid_scans=random.sample(trainval_scans,valid_size)
     train_scans=[x for x in trainval_scans if x not in valid_scans]
-
-    np.random.seed(random_seed)
-    torch.manual_seed(random_seed)
 
     
 
     ################Parameter Loop###############
-    looping_parameter_name='SP' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='SEQCHUNK' #Name of parameter we are looping, 1) CHANGE THIS
+    SEQ_CHUNKS=[]
     #Put looping parameter here
-    for plane_name in ['AC','FL','HC','TCD']: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
-        looping_parameter=plane_name #Reassign the parameter we are looping for print/save 3) CHANGE THIS
+    for seq_chunk in SEQ_CHUNKS: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
+        looping_parameter=str(seq_chunk) #Reassign the parameter we are looping for print/save 3) CHANGE THIS
         
         print('=========================')
         print('Training for: '+looping_parameter_name+' = '+str(looping_parameter))
@@ -147,7 +151,7 @@ if __name__=='__main__':
         train_data=ALIGNDataset(data_root=PHANTOM_DATA_ROOT,
                                 participants_num=train_scans,
                                 fixed_seq_length=FIXED_SEQUENCE_LENGTH,
-                                standard_planes=[plane_name],
+                                standard_planes=[PLANE_NAME],
                                 us_framesize=US_FRAMESIZE,
                                 is_interpnans=True,
                                 interp_method='linear',
@@ -169,7 +173,7 @@ if __name__=='__main__':
         valid_data=ALIGNDataset(data_root=PHANTOM_DATA_ROOT,
                                 participants_num=valid_scans,
                                 fixed_seq_length=FIXED_SEQUENCE_LENGTH,
-                                standard_planes=[plane_name],
+                                standard_planes=[PLANE_NAME],
                                 us_framesize=US_FRAMESIZE,
                                 is_interpnans=True,
                                 interp_method='linear',
@@ -191,7 +195,7 @@ if __name__=='__main__':
         test_data=ALIGNDataset(data_root=PHANTOM_DATA_ROOT,
                                 participants_num=test_scans,
                                 fixed_seq_length=FIXED_SEQUENCE_LENGTH,
-                                standard_planes=[plane_name],
+                                standard_planes=[PLANE_NAME],
                                 us_framesize=US_FRAMESIZE,
                                 is_interpnans=True,
                                 interp_method='linear',
@@ -212,7 +216,7 @@ if __name__=='__main__':
         
 
 
-        ########################Set the device to GPU if available#########################
+        # ########################Set the device to GPU if available#########################
         device = torch.device(0 if torch.cuda.is_available() else 'cpu')
         print('using device: '+str(device))
 
@@ -274,10 +278,11 @@ if __name__=='__main__':
             rnn_layers=1
             rnn_bias=True
             scale_rotation=None #Set to scaling of rotation output if desired
-            use_batchnorm=True #False uses LayerNorm
+            use_batchnorm=False #False uses LayerNorm
+            rnn_flip=True #Whether we flip input sequence prior to passing to RNN and then unflip or not
             model=Models.ProbeNet_RW(input_data_modalities=INPUT_DATA_MODALITIES,many_to_one=MANY_TO_ONE,width_mult=width_mult,
                                     bn_momentum=bn_momentum,pretrained_mnet=pretrained_mnet,post_cnn_do_p=post_cnn_do_p,rnn_hidden_size=rnn_hidden_size,
-                                    rnn_layers=rnn_layers,rnn_bias=rnn_bias,scale_rotation=scale_rotation,use_batchnorm=use_batchnorm).to(device)
+                                    rnn_layers=rnn_layers,rnn_bias=rnn_bias,scale_rotation=scale_rotation,use_batchnorm=use_batchnorm,rnn_flip=rnn_flip).to(device)
             
         elif model_type=='PROBENET_OLD':
             model_type='PROBENET'
@@ -374,7 +379,7 @@ if __name__=='__main__':
         #Initializes the model trainer class for later training
         train_obj=ModelTrainer(model,loss_fun,train_loader,valid_loader,
                             optimizer,n_epochs,device,
-                            train_data.fixed_seq_length[plane_name],seq_chunk,input_data_modalities=INPUT_DATA_MODALITIES,verbose=LOG_MEMORY_USAGE,
+                            train_data.fixed_seq_length[PLANE_NAME],seq_chunk,input_data_modalities=INPUT_DATA_MODALITIES,verbose=LOG_MEMORY_USAGE,
                             checkpoint_savedir='models//',model_name_save=model_name_save,model_name_load=model_name_load,start_from_checkpoint=False,
                             model_type=model_type,many_to_one=MANY_TO_ONE) #Use HC sequence length in model trainer for now
 
@@ -399,14 +404,15 @@ if __name__=='__main__':
                                     seq_cunk_conversion=RESAMPLING_FREQ)
         
         #Plot Train and Valid Quaternion Accuracy
-        utils.plotTrainValidAccuracies(train_obj.training_logger,train_obj.valid_logger,signal_type='quat_acc',save_file=plot_dir_name+'train_valid_quatacc'+'.svg',
+        utils.plotTrainValidAccuracies(train_logger,valid_logger,signal_type='quat_acc',save_file=plot_dir_name+'train_valid_quatacc'+'.svg',
                                     seq_cunk_conversion=RESAMPLING_FREQ)
         
         ###########################Model Testing###########################
         checkpoint_path='models//'+model_name_load+'.pt'
         if not os.path.exists(checkpoint_path):
             print('No checkpoint found at: '+checkpoint_path+ ' skipping testing...')
-            continue
+            exit()
+            #continue
 
         checkpoint_model=torch.load(checkpoint_path)
         model.load_state_dict(checkpoint_model['model_state_dict'])
@@ -416,7 +422,7 @@ if __name__=='__main__':
         seq_chunk_test=int(0.5*RESAMPLING_FREQ)
         test_loader=DataLoader(dataset=test_data,batch_size=batch_size_test,shuffle=False,num_workers=0)#,pin_memory=True)
         test_logger=ModelTester.modelTester(seq_chunk=seq_chunk_test,test_loader=test_loader,model=model,
-                                        test_logger=test_logger,device=device,seq_len=train_data.fixed_seq_length[plane_name],
+                                        test_logger=test_logger,device=device,seq_len=train_data.fixed_seq_length[PLANE_NAME],
                                         model_type=model_type,input_data_modalities=INPUT_DATA_MODALITIES,model_name_save=model_name_save,many_to_one=MANY_TO_ONE)
         
         utils.plotTestAccuracy_VsSeqLen(test_logger,save_file=plot_dir_name+'test_error_boxplot'+'.svg',
@@ -442,10 +448,6 @@ if __name__=='__main__':
 
         print('Finished training for: '+looping_parameter_name+' = '+str(looping_parameter))
         print('=========================')
-    
-
-    print('All training complete!')
         
 
-
-
+        print('All training complete!')
