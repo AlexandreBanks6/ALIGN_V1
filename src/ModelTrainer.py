@@ -136,8 +136,10 @@ class ModelTrainer(nn.Module):
             self.model.train() #Sets model to training mode
 
             #Gets a random permutation of the sequence slices and we loop through each per epoch
-            seq_slices=list(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
-            random.shuffle(seq_slices)
+            seq_slices = list(range(self.seq_chunk, self.seq_len-self.seq_chunk+1, self.seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
+            # if self.seq_len - 1 not in seq_slices:
+            #     seq_slices.append(self.seq_len - 1)
+            #random.shuffle(seq_slices)
             #seq_slices = list(range(self.seq_chunk, self.seq_len + 1, self.seq_chunk))
             #seq_slices=list(range(self.seq_chunk-2*(self.seq_chunk+1),self.seq_len-self.seq_chunk+1,self.seq_chunk)) => for testing only
             #random.shuffle(seq_slices) #Randomly shuffles the sequence slices that we loop through
@@ -198,7 +200,6 @@ class ModelTrainer(nn.Module):
                 for seq_slice in tqdm(seq_slices,desc="Train Slice",leave=False,mininterval=1.0):
 
                     # Slice the sequence from prev_slice to current slice
-                    prev_slice=seq_slice-self.seq_chunk
                     us_seq = us_seq_full[:, prev_slice:seq_slice, :, :, :]
                     pose_tensor = pose_tensor_full[:, prev_slice:seq_slice, :]
                     force_tensor = force_tensor_full[:, prev_slice:seq_slice, :]
@@ -238,7 +239,7 @@ class ModelTrainer(nn.Module):
                     elif self.model_type=='PROBENET':
                         #print('Entered Model Evaluation')
                         #pose_seq=signal_seq[:,:,:7]
-                        pred,aux_output,_=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=None) #Output is the predicted sequence and the auxiliary output                        
+                        pred,aux_output,hidden_state=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=hidden_state) #Output is the predicted sequence and the auxiliary output                        
 
                         #pred=pred_seq[:,-1:,:]
 
@@ -268,16 +269,23 @@ class ModelTrainer(nn.Module):
                     #Backprop
                     if torch.isnan(loss):
                         self.optimizer.zero_grad()
-                        # if self.model_type=='PROBENET':
-                        #     hidden_state=None #Reset hidden state
-                        #prev_slice=seq_slice #Update previous slice for next iteration
+                        if self.model_type=='PROBENET':
+                            hidden_state=None #Reset hidden state
+                        prev_slice=seq_slice #Update previous slice for next iteration
                         continue
                     else:
                         self.optimizer.zero_grad()
                         loss.backward()
-                        self.optimizer.step()
-                        # if self.model_type=='PROBENET':
-                        #     hidden_state=[h.detach() for h in hidden_state]
+                        total_norm=torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0) #Safety net to reduce chances of exloding gradients
+                        if torch.isnan(total_norm) or torch.isinf(total_norm):
+                            self.optimizer.zero_grad()
+                            if self.model_type=='PROBENET':
+                                hidden_state=None #Reset hidden state
+                            #print(f"WARNING: NaN/Inf gradient norm ({total_norm:.4f}) at slice {seq_slice}. Skipping update.")
+                        else:
+                            self.optimizer.step()
+                            if self.model_type=='PROBENET':
+                                hidden_state=[h.detach() for h in hidden_state]
 
                     
                     #Detach pred and target from computational graph, still on GPU
@@ -333,7 +341,7 @@ class ModelTrainer(nn.Module):
                     #     del pose_seq,pred_seq,non_nan_mask,non_nan_indices #valid_mask,valid_mask_indices,
                     #releases unused gpu cache
                     #torch.cuda.empty_cache()
-                    #prev_slice=seq_slice #Update previous slice for next iteration
+                    prev_slice=seq_slice #Update previous slice for next iteration
 
                     #Compute and log training accuracy
                     
@@ -389,7 +397,11 @@ class ModelTrainer(nn.Module):
 
                     hidden_state=None
                     prev_slice=0
-                    for seq_slice in tqdm(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk),desc="Valid Slice",mininterval=1.0,leave=False): #For validation we loop through the sequence slices in order
+                    seq_slices_valid = list(range(self.seq_chunk, self.seq_len-self.seq_chunk+1, self.seq_chunk))
+                    #seq_slices_valid = list(range(self.seq_chunk, self.seq_len, self.seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
+                    # if self.seq_len - 1 not in seq_slices_valid:
+                    #     seq_slices_valid.append(self.seq_len - 1)
+                    for seq_slice in tqdm(seq_slices_valid,desc="Valid Slice",mininterval=1.0,leave=False): #For validation we loop through the sequence slices in order
                     # valid_quat_acc=0.0
                     # valid_trans_acc=0.0
                     # valid_total=0
@@ -508,6 +520,16 @@ class ModelTrainer(nn.Module):
             #We compute the average trans and quat error across all sequences for this epoch, if error is lower (better accuracy) we save this model as a checkpoint
             valid_trans_erors=[self.valid_logger['trans_acc'][s][-1] for s in self.valid_logger['trans_acc']] #Extracts the translation accuracies for this epoch (accuracies across all slices)
             valid_quat_errors=[self.valid_logger['quat_acc'][s][-1] for s in self.valid_logger['quat_acc']]
+            
+            #Check that we have valid errors before averaging
+            if len(valid_trans_erors)==0 or len(valid_quat_errors)==0 or len(valid_loss_epoch)==0:
+                #print(f"WARNING: Epoch {epoch} produced no valid validation metrics. "
+                     # f"All losses were NaN. Check for gradient explosion in training.")
+                pbar.set_postfix_str(f'Epoch {epoch}: no valid metrics (all NaN)')
+                continue
+                
+                
+            
             valid_trans_error_avg=float(sum(valid_trans_erors) / len(valid_trans_erors))
             valid_trans_error_std=float((sum((x - valid_trans_error_avg)**2 for x in valid_trans_erors) / len(valid_trans_erors))**0.5)
 

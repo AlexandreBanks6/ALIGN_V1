@@ -90,8 +90,8 @@ if __name__=='__main__':
     seq_chunk=int(2.0*RESAMPLING_FREQ) #We pass different length chunks of a sequence and get model to predict final pose based on that
 
     ####Checkpoint Save/Load Names####
-    base_model_name_save='model_PROBENET_Mar16' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
-    base_model_name_load='model_PROBENET_Mar16'
+    base_model_name_save='model_PROBENET_Mar17' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
+    base_model_name_load='model_PROBENET_Mar17'
 
     ####Data Loader Parameters####
     n_epochs=80
@@ -132,7 +132,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWFormats_Format9' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='UseFinalModel' #Name of parameter we are looping, 1) CHANGE THIS
     #Put looping parameter here
     #for plane_name in ['AC','FL','HC','TCD']: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
     looping_parameter='_V1' #Reassign the parameter we are looping for print/save 3) CHANGE THIS
@@ -215,7 +215,7 @@ if __name__=='__main__':
     
 
 
-    ########################Set the device to GPU if available#########################
+    # ########################Set the device to GPU if available#########################
     device = torch.device(0 if torch.cuda.is_available() else 'cpu')
     print('using device: '+str(device))
 
@@ -278,9 +278,10 @@ if __name__=='__main__':
         rnn_bias=True
         scale_rotation=None #Set to scaling of rotation output if desired
         use_batchnorm=False #False uses LayerNorm
+        rnn_flip=True #Whether we flip input sequence prior to passing to RNN and then unflip or not
         model=Models.ProbeNet_RW(input_data_modalities=INPUT_DATA_MODALITIES,many_to_one=MANY_TO_ONE,width_mult=width_mult,
                                 bn_momentum=bn_momentum,pretrained_mnet=pretrained_mnet,post_cnn_do_p=post_cnn_do_p,rnn_hidden_size=rnn_hidden_size,
-                                rnn_layers=rnn_layers,rnn_bias=rnn_bias,scale_rotation=scale_rotation,use_batchnorm=use_batchnorm).to(device)
+                                rnn_layers=rnn_layers,rnn_bias=rnn_bias,scale_rotation=scale_rotation,use_batchnorm=use_batchnorm,rnn_flip=rnn_flip).to(device)
         
     elif model_type=='PROBENET_OLD':
         model_type='PROBENET'
@@ -402,7 +403,7 @@ if __name__=='__main__':
                                 seq_cunk_conversion=RESAMPLING_FREQ)
     
     #Plot Train and Valid Quaternion Accuracy
-    utils.plotTrainValidAccuracies(train_obj.training_logger,train_obj.valid_logger,signal_type='quat_acc',save_file=plot_dir_name+'train_valid_quatacc'+'.svg',
+    utils.plotTrainValidAccuracies(train_logger,valid_logger,signal_type='quat_acc',save_file=plot_dir_name+'train_valid_quatacc'+'.svg',
                                 seq_cunk_conversion=RESAMPLING_FREQ)
     
     ###########################Model Testing###########################

@@ -481,6 +481,10 @@ class ProbeNet(nn.Module, utils.KwConfigClass):
             self.post_rnn[-1].bias.zero_()
             # self.post_rnn[-1].bias[0] = 1
             self.post_rnn[-1].weight *= 0.01
+            # Initialise quaternion bias toward [1, 0, 0, 0] (identity rotation)
+            # if self.input_data_modalities['is_quat']:
+            #     self.post_rnn[-1].bias[0] = 1.0   # w component
+
 
     class CustomPool(nn.Module):
 
@@ -817,13 +821,14 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
                  rnn_bias=True,
                  scale_rotation=1e3,
                  use_batchnorm=False,
+                 rnn_flip=True,
                  ):
         super().__init__()
         self.input_data_modalities=input_data_modalities
         self.many_to_one=many_to_one
         self.scale_rotation=scale_rotation
         self.use_batchnorm=use_batchnorm
-
+        self.rnn_flip=rnn_flip
         concat_dims=input_data_modalities['is_quat']*4+input_data_modalities['is_trans']*3+input_data_modalities['is_force']*3+input_data_modalities['is_gyro']*3+input_data_modalities['is_accel']*3
         
         #####Define Image Feature Extractor#####
@@ -891,6 +896,58 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
 
             return torch.cat(output, dim=1)
     
+    def forward_RNN_UnflippedMasked(self, rnn_input, h_init, pad_mask, B, SEQ_LEN):
+        """
+        Step-by-step GRU forward with hidden-state masking for padded positions.
+
+        - Padded positions: hidden state is held constant → gradient path is broken there.
+        - Valid positions: hidden state updates normally.
+
+        This prevents gradient explosion through long zero-padded prefixes when
+        processing sequences in their natural (non-flipped) order.
+
+        Args:
+            rnn_input : (B, SEQ_LEN, C, 1, 1)
+            h_init    : list of (B, H, 1, 1), one tensor per RNN layer
+            pad_mask  : (B, SEQ_LEN), 1 = valid, 0 = padded (front-padded sequences)
+        Returns:
+            rnn_output : (B, SEQ_LEN, H, 1, 1)
+            h_final    : list of (B, H, 1, 1)
+        """
+        h = h_init
+        outputs = []
+
+        # ── Skip the fully-padded prefix entirely ───────────────────────────────
+        # Every sample in the batch is padded up to this index, so there is no
+        # point calling the GRU there (avoids degenerate zero-input computations).
+        first_valid = int(pad_mask.argmax(dim=1).min().item())
+
+        if first_valid > 0:
+            # Dummy outputs for the padded prefix: just broadcast h_init.
+            # These positions are never included in the loss (many_to_one always
+            # takes the last position, which is always valid for front-padded seqs).
+            outputs.append(
+                h[-1].unsqueeze(1).expand(-1, first_valid, -1, -1, -1)
+            )  # (B, first_valid, H, 1, 1)
+
+        # ── Process from first_valid onwards ────────────────────────────────────
+        for t in range(first_valid, SEQ_LEN):
+            x_t = rnn_input[:, t : t + 1]          # (B, 1, C, 1, 1)
+            _, h_new = self.rnn(x_t, h)             # h_new: list[(B, H, 1, 1)]
+
+            # mask_t == 1 → valid timestep, update h normally
+            # mask_t == 0 → padded timestep, keep h unchanged
+            #   ∂h/∂h_prev = identity at padded steps → no gradient through GRU there
+            mask_t = pad_mask[:, t].float().view(B, 1, 1, 1)
+            h = [mask_t * hn + (1.0 - mask_t) * ho
+                for hn, ho in zip(h_new, h)]
+
+            # For a GRU the output equals the (last-layer) hidden state
+            outputs.append(h[-1].unsqueeze(1))      # (B, 1, H, 1, 1)
+
+        rnn_output = torch.cat(outputs, dim=1)      # (B, SEQ_LEN, H, 1, 1)
+        return rnn_output, h
+    
     def forward(self,input_images,input_signals,seq_len,pad_mask=None,hidden_in=None):
         '''
         input_images: (B,seq_len,imagechannels_in,input_imagedim,input_imagedim)
@@ -925,9 +982,7 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         im_feat_pre_rnn=im_feat_pre_rnn.reshape(B,SEQ_LEN,-1) #(B,seq_len,rnn_hiddensize)
 
         rnn_input=torch.cat((im_feat_pre_rnn,input_signals_scaled),dim=2) # (B,seq_len,rnn_hidden_size+concat_dims)
-        rnn_input=rnn_input.unsqueeze(3).unsqueeze(4) #(B,seq_len,rnn_hiddensize,1,1) (match what ConvGRU expects)
-        rnn_input_flipped=torch.flip(rnn_input,[1]) #(B,seq_len,rnn_hiddensize,1,1)
-        #!!!!!!!!!Make sure to change rnn_input to rnn_input_flipped below if uncommenting the flip!!!!!!!!
+        rnn_input=rnn_input.unsqueeze(3).unsqueeze(4) #(B,seq_len,rnn_hiddensize,1,1) (match what ConvGRU expects
 
         if hidden_in is None:
             rot_h0_batch = self.rot_h0.expand(
@@ -935,10 +990,20 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
             rot_h0_list=list(torch.unbind(rot_h0_batch,dim=0)) #Convert to list of tensors for ConvGRU
         else:
             rot_h0_list=hidden_in
+
         
-        rnn_output,hidden_out=self.rnn(rnn_input_flipped,rot_h0_list)
-        
-        rnn_output=torch.flip(rnn_output,[1]) #unflip; (B,seq_len,rnn_hiddensize,1,1) 
+        if self.rnn_flip: #We are flipping the input to the rnn and then unflipping
+            rnn_input_flipped=torch.flip(rnn_input,[1]) #(B,seq_len,rnn_hiddensize,1,1)        
+            rnn_output,hidden_out=self.rnn(rnn_input_flipped,rot_h0_list)        
+            rnn_output=torch.flip(rnn_output,[1]) #unflip; (B,seq_len,rnn_hiddensize,1,1) 
+        else:
+            if pad_mask is not None:
+                rnn_output,hidden_out=self.forward_RNN_UnflippedMasked(rnn_input,rot_h0_list,pad_mask,B,SEQ_LEN)
+            else:
+                #If no pad_mask we just do forward
+                rnn_output, hidden_out = self.rnn(rnn_input, rot_h0_list)
+
+
         rnn_output = rnn_output.squeeze(4).squeeze(3) #(B,seq_len,rnn_hiddensize)
         
         #Pass through final FC layer
