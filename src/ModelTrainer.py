@@ -136,15 +136,17 @@ class ModelTrainer(nn.Module):
             self.model.train() #Sets model to training mode
 
             #Gets a random permutation of the sequence slices and we loop through each per epoch
-            #seq_slices=list(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
-            
+            seq_slices=list(range(self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
+            random.shuffle(seq_slices)
             #seq_slices = list(range(self.seq_chunk, self.seq_len + 1, self.seq_chunk))
             #seq_slices=list(range(self.seq_chunk-2*(self.seq_chunk+1),self.seq_len-self.seq_chunk+1,self.seq_chunk)) => for testing only
             #random.shuffle(seq_slices) #Randomly shuffles the sequence slices that we loop through
 
             #seq_slices are now a random set of offsets rather than using a fixed seq_chunk 
-            seq_chunk_rand=random.randint(0,self.seq_chunk-1) #Random offset for sequence slices, between 0 and seq_chunk-1
-            seq_slices=list(range(seq_chunk_rand+self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk))
+            # seq_chunk_rand=random.randint(0,self.seq_chunk-1) #Random offset for sequence slices, between 0 and seq_chunk-1
+            # seq_slices=list(range(seq_chunk_rand+self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk))
+
+
             #Loops through the training loader
             for data in tqdm(self.train_loader, desc="Training", leave=False,mininterval=1.0):
 
@@ -196,12 +198,12 @@ class ModelTrainer(nn.Module):
                 for seq_slice in tqdm(seq_slices,desc="Train Slice",leave=False,mininterval=1.0):
 
                     # Slice the sequence from prev_slice to current slice
+                    prev_slice=seq_slice-self.seq_chunk
                     us_seq = us_seq_full[:, prev_slice:seq_slice, :, :, :]
                     pose_tensor = pose_tensor_full[:, prev_slice:seq_slice, :]
                     force_tensor = force_tensor_full[:, prev_slice:seq_slice, :]
                     imu_tensor = imu_tensor_full[:, prev_slice:seq_slice, :]
                     pad_mask = pad_mask_full[:, prev_slice:seq_slice]
-
                     ##Only using specified input modalities##                    
                     signal_components = []
 
@@ -236,7 +238,7 @@ class ModelTrainer(nn.Module):
                     elif self.model_type=='PROBENET':
                         #print('Entered Model Evaluation')
                         #pose_seq=signal_seq[:,:,:7]
-                        pred,aux_output,hidden_state=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=hidden_state) #Output is the predicted sequence and the auxiliary output                        
+                        pred,aux_output,_=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=None) #Output is the predicted sequence and the auxiliary output                        
 
                         #pred=pred_seq[:,-1:,:]
 
@@ -266,16 +268,16 @@ class ModelTrainer(nn.Module):
                     #Backprop
                     if torch.isnan(loss):
                         self.optimizer.zero_grad()
-                        if self.model_type=='PROBENET':
-                            hidden_state=None #Reset hidden state
-                        prev_slice=seq_slice #Update previous slice for next iteration
+                        # if self.model_type=='PROBENET':
+                        #     hidden_state=None #Reset hidden state
+                        #prev_slice=seq_slice #Update previous slice for next iteration
                         continue
                     else:
                         self.optimizer.zero_grad()
                         loss.backward()
                         self.optimizer.step()
-                        if self.model_type=='PROBENET':
-                            hidden_state=[h.detach() for h in hidden_state]
+                        # if self.model_type=='PROBENET':
+                        #     hidden_state=[h.detach() for h in hidden_state]
 
                     
                     #Detach pred and target from computational graph, still on GPU
@@ -331,7 +333,7 @@ class ModelTrainer(nn.Module):
                     #     del pose_seq,pred_seq,non_nan_mask,non_nan_indices #valid_mask,valid_mask_indices,
                     #releases unused gpu cache
                     #torch.cuda.empty_cache()
-                    prev_slice=seq_slice #Update previous slice for next iteration
+                    #prev_slice=seq_slice #Update previous slice for next iteration
 
                     #Compute and log training accuracy
                     
