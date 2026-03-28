@@ -336,6 +336,7 @@ if __name__=='__main__':
             teacher_class_weights *= 14
             teacher_class_weights = teacher_class_weights.unsqueeze(0).unsqueeze(0)
             auxiliary_weights=teacher_class_weights #Vector of weights multiplying prediction probabilities
+            auxiliary_weights.to(device)
 
             loss_fun=LossFunctions.AngleErrDistNormLoss(alpha,beta,gamma,delta,auxiliary_weights,theta,is_aux_loss=False)
 
@@ -355,6 +356,7 @@ if __name__=='__main__':
             teacher_class_weights *= 14
             teacher_class_weights = teacher_class_weights.unsqueeze(0).unsqueeze(0)
             auxiliary_weights=teacher_class_weights #Vector of weights multiplying prediction probabilities
+            auxiliary_weights.to(device)
 
 
             loss_fun=LossFunctions.AngleErrDistNormLoss(alpha,beta,gamma,delta,auxiliary_weights,theta,is_aux_loss=True,verbose=False)
@@ -372,6 +374,7 @@ if __name__=='__main__':
             teacher_class_weights *= 14
             teacher_class_weights = teacher_class_weights.unsqueeze(0).unsqueeze(0)
             auxiliary_weights=teacher_class_weights #Vector of weights multiplying prediction probabilities
+            auxiliary_weights.to(device)
             loss_fun=LossFunctions.ProbeNetLoss(alpha,beta,zeta,gamma,auxiliary_weights,verbose=False)
 
         

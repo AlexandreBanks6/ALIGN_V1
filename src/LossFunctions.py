@@ -139,7 +139,7 @@ class ProbeNetLoss(nn.Module):
         #Filters out the nan's in img_features and teacher_output, and only uses non nan values to compute auxiliary loss
         valid_features=(~torch.isnan(teacher_output_flat).any(dim=1)) & (~torch.isnan(aux_output_flat).any(dim=1))
         if valid_features.sum() == 0:
-            aux_loss = torch.tensor(0.0, device=aux_output.device, requires_grad=True)
+            aux_loss = (aux_output*0).sum()
         else:
             teacher_output_flat=teacher_output_flat[valid_features,:]
             aux_output_flat=aux_output_flat[valid_features,:]
