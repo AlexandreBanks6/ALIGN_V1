@@ -414,7 +414,7 @@ if __name__=='__main__':
             exit()
             #continue
 
-        checkpoint_model=torch.load(checkpoint_path)
+        checkpoint_model=torch.load(checkpoint_path) #Use best model on validation set for testing
         model.load_state_dict(checkpoint_model['model_state_dict'])
         model.to(device)
         test_logger={'quat_acc':{},'trans_acc':{},'img_SSIM':{},'img_CC':{},'img_MSE':{}} 

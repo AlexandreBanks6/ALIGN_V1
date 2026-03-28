@@ -396,7 +396,7 @@ class ModelTrainer(nn.Module):
                         target=pose_tensor_full #Preserve sequence dimenion, (B,T,7)
 
                     hidden_state=None
-                    prev_slice=0
+                    #prev_slice=0
                     seq_slices_valid = list(range(self.seq_chunk, self.seq_len-self.seq_chunk+1, self.seq_chunk))
                     #seq_slices_valid = list(range(self.seq_chunk, self.seq_len, self.seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
                     # if self.seq_len - 1 not in seq_slices_valid:
@@ -408,11 +408,11 @@ class ModelTrainer(nn.Module):
                     #Iterate through validation data loader
                     
                         # Slice the sequence from prev_slice to current slice
-                        us_seq = us_seq_full[:, prev_slice:seq_slice, :, :, :]
-                        pose_tensor = pose_tensor_full[:, prev_slice:seq_slice, :]
-                        force_tensor = force_tensor_full[:, prev_slice:seq_slice, :]
-                        imu_tensor = imu_tensor_full[:, prev_slice:seq_slice, :]
-                        pad_mask = pad_mask_full[:, prev_slice:seq_slice]
+                        us_seq = us_seq_full[:, 0:seq_slice, :, :, :]
+                        pose_tensor = pose_tensor_full[:, 0:seq_slice, :]
+                        force_tensor = force_tensor_full[:, 0:seq_slice, :]
+                        imu_tensor = imu_tensor_full[:, 0:seq_slice, :]
+                        pad_mask = pad_mask_full[:, 0:seq_slice]
                         ##Only using specified input modalities##                    
                         signal_components = []
 
@@ -433,19 +433,19 @@ class ModelTrainer(nn.Module):
                         if self.model_type=='ALIGN':
                             hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
                             memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
-                            pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice-prev_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                            pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                             loss=self.loss_fun(pred,target)
                         elif self.model_type=='ALIGN_AUX':
                             hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
                             memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
-                            pred,_,_,img_features=self.model(us_seq,signal_seq,hidden,memory,seq_slice-prev_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                            pred,_,_,img_features=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                             
                             #######Gets the teacher output for auxiliary loss
                             teacher_output=self.getSononetSPPredictions(us_seq)
                             loss=self.loss_fun(pred,target,img_features,teacher_output)
                         elif self.model_type=='PROBENET':
                             #pose_seq=signal_seq[:,:,:7]
-                            pred,aux_output,_=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=None) #Output is the predicted and the auxiliary output
+                            pred,aux_output,_=self.model(us_seq,signal_seq,seq_slice,pad_mask,hidden_in=None) #Output is the predicted and the auxiliary output
                             #pred=pred_seq[:,-1:,:] #(B,1,7)
 
                             ############Handle NaN's in the prediction#############
