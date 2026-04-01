@@ -18,10 +18,10 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
     seq_chunk=int(seq_chunk)
     seq_len=int(seq_len)
     model.eval()
-    seq_slices = list(range(seq_chunk, seq_len-seq_chunk+1, seq_chunk))
-    # seq_slices = list(range(seq_chunk, seq_len, seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
+    #seq_slices = list(range(seq_chunk, seq_len-seq_chunk+1, seq_chunk))
+    seq_slices = list(range(seq_chunk, seq_len+1, seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
     # if seq_len - 1 not in seq_slices:
-    #     seq_slices.append(seq_len - 1)
+    #     seq_slices.append(seq_len)
     #Dictionary to hold results for each sequence/participant
     predictions_by_seq = {
         s:{

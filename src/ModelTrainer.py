@@ -136,13 +136,11 @@ class ModelTrainer(nn.Module):
             self.model.train() #Sets model to training mode
 
             #Gets a random permutation of the sequence slices and we loop through each per epoch
-            seq_slices = list(range(self.seq_chunk, self.seq_len-self.seq_chunk+1, self.seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
+            #seq_slices = list(range(self.seq_chunk, self.seq_len-self.seq_chunk+1, self.seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
+            seq_slices = list(range(self.seq_chunk, self.seq_len + 1, self.seq_chunk))
             # if self.seq_len - 1 not in seq_slices:
-            #     seq_slices.append(self.seq_len - 1)
+            #     seq_slices.append(self.seq_len)
             #random.shuffle(seq_slices)
-            #seq_slices = list(range(self.seq_chunk, self.seq_len + 1, self.seq_chunk))
-            #seq_slices=list(range(self.seq_chunk-2*(self.seq_chunk+1),self.seq_len-self.seq_chunk+1,self.seq_chunk)) => for testing only
-            #random.shuffle(seq_slices) #Randomly shuffles the sequence slices that we loop through
 
             #seq_slices are now a random set of offsets rather than using a fixed seq_chunk 
             # seq_chunk_rand=random.randint(0,self.seq_chunk-1) #Random offset for sequence slices, between 0 and seq_chunk-1
