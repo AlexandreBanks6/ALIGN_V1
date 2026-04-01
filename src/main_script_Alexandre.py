@@ -111,7 +111,7 @@ if __name__=='__main__':
     MANY_TO_ONE=True #If True, model predicts the final pose in a sequence
 
     ####Learning Rate####
-    learning_rate=1e-4
+    learning_rate=1e-5
 
     ##############Random Seed and Test/Train/Valid Split##############
     random_seed=42
@@ -132,7 +132,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWDebugging2' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWDebugging3' #Name of parameter we are looping, 1) CHANGE THIS
     #SEQ_CHUNKS=[]
     #Put looping parameter here
     #for seq_chunk in SEQ_CHUNKS: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
