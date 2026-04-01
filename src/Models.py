@@ -819,7 +819,7 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
                  rnn_hidden_size=128,
                  rnn_layers=1,
                  rnn_bias=True,
-                 scale_rotation=1e3,
+                 scale_rotation=1,
                  use_batchnorm=False,
                  rnn_flip=True,
                  ):
@@ -1011,14 +1011,19 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         output=output.reshape(B,SEQ_LEN,-1) #(B,seq_len,outputsize)
 
         if self.many_to_one:
-            fin_output=output[:, -1:, :]  #Take only the final time step (B,1,outputsize)
-            # if pad_mask is not None:
-            #     #Find the first valid (non-padded) position (which has seen the full sequence after flip-unflip)
-            #     first_valid_idx=pad_mask.argmax(dim=1) #Index of the first valid position
-            #     fin_output=output[torch.arange(B),first_valid_idx,:]
-            #     fin_output=fin_output.unsqueeze(1) #(B,1,outputsize)
-            # else:
-            #     fin_output=output[:,0:1,:] #lstm_output is (B,1,outputsize) because we preserve sequence dimension
+            if self.rnn_flip:
+                if pad_mask is not None:
+                    # After flip-process-unflip: first_valid_idx maps to
+                    # the GRU state that has seen the entire valid sequence
+                    first_valid_idx = pad_mask.argmax(dim=1)  # (B,)
+                    fin_output = output[torch.arange(B), first_valid_idx, :]
+                    fin_output = fin_output.unsqueeze(1)      # (B, 1, output_size)
+                else:
+                    # No padding: full sequence is at position 0 after flip-unflip
+                    fin_output = output[:, 0:1, :]
+            else:
+                # Non-flipped, forward pass: last position always has full context
+                fin_output = output[:, -1:, :]
         else:
             fin_output=output #output is (B,seq_len,outputsize)
         

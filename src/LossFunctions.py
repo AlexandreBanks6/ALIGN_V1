@@ -108,7 +108,7 @@ class ProbeNetLoss(nn.Module):
         self.teacher_class_weights=teacher_class_weights #Vector of weights multiplying prediction probabilities
         self.verbose=verbose
     
-    def forward(self,pred,target,aux_output,teacher_output):
+    def forward(self,pred,target,aux_output,teacher_output,pad_mask=None):
         '''
         Input pred & target are dimension (B,1,7) for many-to-one or (B,T,7) for many-to-many
         final dimension of pred and target are rotation (4) and then translation (3)
@@ -127,10 +127,11 @@ class ProbeNetLoss(nn.Module):
         #teacher_output=torch.clamp(teacher_output,min=1.0e-8,max=1.0) #Clamps teacher output to ensure probabilities are within reasonable range
 
         #################Auxiliary Loss################# => This is taken directly from Droste 2020 code
+        #Always need pad mask for auxiliary loss
+        B, seq_len, num_classes = aux_output.shape
         aux_output=F.log_softmax(aux_output,-1) #Passes the output through a log(softmax()) layer => size (B,seq_len,14)
 
-        # Reshape to (B*seq_len, 14)
-        B, seq_len, num_classes = aux_output.shape
+        # Reshape to (B*seq_len, 14)        
         aux_output_flat = aux_output.view(B*seq_len, num_classes)
         teacher_output_flat = teacher_output.view(B*seq_len, num_classes)
         #aux_output=torch.clamp(aux_output,-100.0,100.0) #Clamp softmax output to ensure numbers aren't too large
@@ -138,8 +139,15 @@ class ProbeNetLoss(nn.Module):
 
         #Filters out the nan's in img_features and teacher_output, and only uses non nan values to compute auxiliary loss
         valid_features=(~torch.isnan(teacher_output_flat).any(dim=1)) & (~torch.isnan(aux_output_flat).any(dim=1))
+        
+        #Apply the pad_mask (false are padded values, true are values we want)
+        if pad_mask is not None:
+            pad_mask_flat = pad_mask.reshape(B * seq_len).bool()
+            valid_features=valid_features & pad_mask_flat
+
+
         if valid_features.sum() == 0:
-            aux_loss = (aux_output*0).sum()
+            aux_loss = aux_output.sum()*0
         else:
             teacher_output_flat=teacher_output_flat[valid_features,:]
             aux_output_flat=aux_output_flat[valid_features,:]
@@ -153,14 +161,12 @@ class ProbeNetLoss(nn.Module):
         #Remember cos(theta)=pred dot target/||pred||*||target||
         #Remember that target has already been normalized, we enforce that pred has also been normalized above
         cos_sim=(q_pred_normalized*q_target_normalized).sum(dim=2) #Dot product along final dimenion => gives (B,T)
-        cos_sim=torch.clamp(cos_sim,-1,1) #Ensures all values are between -1 and 1
-        cos_sim=cos_sim.mean() #Mean across all batches and sequences
-        sim_loss=self.zeta*(1.0-torch.abs(cos_sim)) #maybe add absolute value about cos_sim
+        cos_sim=torch.clamp(cos_sim,-1.0,1.0) #Ensures all values are between -1 and 1
+        sim_loss=self.zeta*(1.0-torch.abs(cos_sim)).mean() #maybe add absolute value about cos_sim
 
         #Norm Loss (enforces normalized quaternion)
         q_pred_norm=torch.norm(q_pred,dim=2,p=2)
-        q_pred_norm=q_pred_norm.mean() #Gets the mean norm of q_pred => gives (B,T)
-        norm_loss=self.alpha*((1.0-q_pred_norm).pow(2))
+        norm_loss=self.alpha*((1.0-q_pred_norm).pow(2)).mean() #q_pred_norm=q_pred_norm.mean() #Gets the mean norm of q_pred => gives (B,T)
 
         ###############Translation Loss#################
         trans_diff=T_pred-T_target #T_pred and T_target are already normalized

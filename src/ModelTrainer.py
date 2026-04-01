@@ -264,7 +264,7 @@ class ModelTrainer(nn.Module):
 
                         #######Gets the teacher output for auxiliary loss
                         teacher_output=self.getSononetSPPredictions(us_seq)
-                        loss=self.loss_fun(pred,target,aux_output,teacher_output)
+                        loss=self.loss_fun(pred,target,aux_output,teacher_output,pad_mask)
 
                     #Backprop
                     if torch.isnan(loss):
@@ -467,7 +467,7 @@ class ModelTrainer(nn.Module):
 
                             teacher_output=self.getSononetSPPredictions(us_seq)
 
-                            loss=self.loss_fun(pred,target,aux_output,teacher_output)
+                            loss=self.loss_fun(pred,target,aux_output,teacher_output,pad_mask)
 
                         if torch.isnan(loss):
                             # if self.model_type=='PROBENET':
