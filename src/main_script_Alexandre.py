@@ -132,7 +132,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWDebugging6' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWDebugging7' #Name of parameter we are looping, 1) CHANGE THIS
     #SEQ_CHUNKS=[]
     #Put looping parameter here
     #for seq_chunk in SEQ_CHUNKS: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
@@ -384,12 +384,15 @@ if __name__=='__main__':
 
     #Setup learning rate scheduler if we are using one
     steps_per_epoch=len(train_loader)*len(range(seq_chunk,train_data.fixed_seq_length[PLANE_NAME]+1,seq_chunk)) #Number of optimization steps we take in each epoch (used for OneCycleLR)
-    LR_scheduler=torch.optim.lr_scheduler.OneCycleLR(
-                optimizer,
-                max_lr=1e-3,
-                steps_per_epoch=steps_per_epoch,
-                epochs=n_epochs,
-                pct_start=0.1,
+    # LR_scheduler=torch.optim.lr_scheduler.OneCycleLR(
+    #             optimizer,
+    #             max_lr=1e-3,
+    #             steps_per_epoch=steps_per_epoch,
+    #             epochs=n_epochs,
+    #             pct_start=0.1,
+    #         )
+    LR_scheduler=torch.optim.lr_scheduler.ReduceLROnPlateau(
+                optimizer, mode='min', factor=0.5, patience=5, min_lr=1e-8
             )
 
     #Initializes the model trainer class for later training
