@@ -18,7 +18,7 @@ class ModelTrainer(nn.Module):
     def __init__(self,model,loss_fun,train_loader,valid_loader,optimizer,num_epochs,device,
                  seq_len,seq_chunk,input_data_modalities,verbose=False,
                  checkpoint_savedir='models//',model_name_save='model',model_name_load='model',start_from_checkpoint=False,
-                 model_type='ALIGN',many_to_one=True):
+                 model_type='ALIGN',many_to_one=True,LR_scheduler=None):
         super(ModelTrainer,self).__init__()
         self.model=model
         self.loss_fun=loss_fun
@@ -31,6 +31,7 @@ class ModelTrainer(nn.Module):
         self.seq_chunk=seq_chunk
         self.input_data_modalities=input_data_modalities
         self.many_to_one=many_to_one
+        self.LR_scheduler=LR_scheduler
 
         self.training_logger={'loss':{},'quat_acc':{},'trans_acc':{}} #We log as follows: metric type -> seq_slice -> epochs (where each element in metric type list for given seq_slice represents an epoch)
         self.valid_logger={'loss':{},'quat_acc':{},'trans_acc':{}} 
@@ -71,6 +72,8 @@ class ModelTrainer(nn.Module):
         #Load from checkpoint
         if start_from_checkpoint and os.path.isfile(self.checkpoint_loadpath):
             self.loadCheckpoint()
+
+
     
     #######Checkpointing Methods#######
     def saveCheckpoint(self,epoch,valid_loss,trans_acc_avg,trans_acc_std,quat_acc_avg,quat_acc_std): #Save model to file for checkpointing
@@ -282,6 +285,12 @@ class ModelTrainer(nn.Module):
                             #print(f"WARNING: NaN/Inf gradient norm ({total_norm:.4f}) at slice {seq_slice}. Skipping update.")
                         else:
                             self.optimizer.step()
+
+                            #If we are using OneCycleLR scheduler
+                            if self.LR_scheduler is not None:
+                                if isinstance(self.LR_scheduler,torch.optim.lr_scheduler.OneCycleLR):
+                                    self.LR_scheduler.step() #Step every batch for one cycle lr
+
                             if self.model_type=='PROBENET':
                                 hidden_state=[h.detach() for h in hidden_state]
 
@@ -547,6 +556,14 @@ class ModelTrainer(nn.Module):
 
             #Update progress bar
             pbar.set_postfix_str('Error: Train= %.2f (deg), %.4f (m); Val= %.2f (deg), %.4f (m)' % (train_quat_error_avg,train_trans_error_avg,valid_quat_error_avg,valid_trans_error_avg))
+
+
+            #Update scheduler if we are using Plateau/Cosine
+            if self.LR_scheduler is not None:
+                if isinstance(self.LR_scheduler,torch.optim.lr_scheduler.ReduceLROnPlateau):
+                    self.LR_scheduler.step(valid_loss_avg) #Step every epoch for ReduceLROnPlateau
+                elif isinstance(self.LR_scheduler,torch.optim.lr_scheduler.CosineAnnealingLR):
+                    self.LR_scheduler.step() #Step every epoch for CosineAnnealingLR
         
         #Saves the loggers to the logs folder
         with open(self.train_logger_save_path,"w") as f:

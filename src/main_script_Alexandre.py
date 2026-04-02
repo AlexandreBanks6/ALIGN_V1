@@ -90,8 +90,8 @@ if __name__=='__main__':
     seq_chunk=int(3.0*RESAMPLING_FREQ) #We pass different length chunks of a sequence and get model to predict final pose based on that
 
     ####Checkpoint Save/Load Names####
-    base_model_name_save='model_PROBENET_Apr1' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
-    base_model_name_load='model_PROBENET_Apr1'
+    base_model_name_save='model_PROBENET_Apr2' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
+    base_model_name_load='model_PROBENET_Apr2'
 
     ####Data Loader Parameters####
     n_epochs=80
@@ -111,7 +111,7 @@ if __name__=='__main__':
     MANY_TO_ONE=True #If True, model predicts the final pose in a sequence
 
     ####Learning Rate####
-    learning_rate=1e-3
+    learning_rate=1e-6
 
     ##############Random Seed and Test/Train/Valid Split##############
     random_seed=42
@@ -132,7 +132,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWDebugging4' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWDebugging5' #Name of parameter we are looping, 1) CHANGE THIS
     #SEQ_CHUNKS=[]
     #Put looping parameter here
     #for seq_chunk in SEQ_CHUNKS: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
@@ -381,12 +381,23 @@ if __name__=='__main__':
 
     
     ###########################Model Training###########################
+
+    #Setup learning rate scheduler if we are using one
+    steps_per_epoch=len(train_loader)*len(range(seq_chunk,train_data.fixed_seq_length[PLANE_NAME]+1,seq_chunk)) #Number of optimization steps we take in each epoch (used for OneCycleLR)
+    LR_scheduler=torch.optim.lr_scheduler.OneCycleLR(
+                optimizer,
+                max_lr=1e-3,
+                steps_per_epoch=steps_per_epoch,
+                epochs=n_epochs,
+                pct_start=0.1,
+            )
+
     #Initializes the model trainer class for later training
     train_obj=ModelTrainer(model,loss_fun,train_loader,valid_loader,
                         optimizer,n_epochs,device,
                         train_data.fixed_seq_length[PLANE_NAME],seq_chunk,input_data_modalities=INPUT_DATA_MODALITIES,verbose=LOG_MEMORY_USAGE,
                         checkpoint_savedir='models//',model_name_save=model_name_save,model_name_load=model_name_load,start_from_checkpoint=False,
-                        model_type=model_type,many_to_one=MANY_TO_ONE) #Use HC sequence length in model trainer for now
+                        model_type=model_type,many_to_one=MANY_TO_ONE,LR_scheduler=LR_scheduler) #Use HC sequence length in model trainer for now
 
     #Run Training
     train_obj.trainWithSeqSlices()
