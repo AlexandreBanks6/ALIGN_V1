@@ -94,7 +94,7 @@ if __name__=='__main__':
     base_model_name_load='model_PROBENET_Apr2'
 
     ####Data Loader Parameters####
-    n_epochs=140
+    n_epochs=100
     batch_size=2
 
     ####Model Parameters#### 
@@ -132,7 +132,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWDebugging10' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWDebugging11' #Name of parameter we are looping, 1) CHANGE THIS
     #SEQ_CHUNKS=[]
     #Put looping parameter here
     #for seq_chunk in SEQ_CHUNKS: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
@@ -281,7 +281,7 @@ if __name__=='__main__':
         rnn_bias=True
         scale_rotation=None #Set to scaling of rotation output if desired
         use_batchnorm=False #False uses LayerNorm
-        rnn_flip=True #Whether we flip input sequence prior to passing to RNN and then unflip or not
+        rnn_flip=False #Whether we flip input sequence prior to passing to RNN and then unflip or not
         model=Models.ProbeNet_RW(input_data_modalities=INPUT_DATA_MODALITIES,many_to_one=MANY_TO_ONE,width_mult=width_mult,
                                 bn_momentum=bn_momentum,pretrained_mnet=pretrained_mnet,post_cnn_do_p=post_cnn_do_p,rnn_hidden_size=rnn_hidden_size,
                                 rnn_layers=rnn_layers,rnn_bias=rnn_bias,scale_rotation=scale_rotation,use_batchnorm=use_batchnorm,rnn_flip=rnn_flip).to(device)
