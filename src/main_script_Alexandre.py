@@ -132,7 +132,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWDebugging8' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWDebugging9' #Name of parameter we are looping, 1) CHANGE THIS
     #SEQ_CHUNKS=[]
     #Put looping parameter here
     #for seq_chunk in SEQ_CHUNKS: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
@@ -281,7 +281,7 @@ if __name__=='__main__':
         rnn_bias=True
         scale_rotation=None #Set to scaling of rotation output if desired
         use_batchnorm=False #False uses LayerNorm
-        rnn_flip=False #Whether we flip input sequence prior to passing to RNN and then unflip or not
+        rnn_flip=True #Whether we flip input sequence prior to passing to RNN and then unflip or not
         model=Models.ProbeNet_RW(input_data_modalities=INPUT_DATA_MODALITIES,many_to_one=MANY_TO_ONE,width_mult=width_mult,
                                 bn_momentum=bn_momentum,pretrained_mnet=pretrained_mnet,post_cnn_do_p=post_cnn_do_p,rnn_hidden_size=rnn_hidden_size,
                                 rnn_layers=rnn_layers,rnn_bias=rnn_bias,scale_rotation=scale_rotation,use_batchnorm=use_batchnorm,rnn_flip=rnn_flip).to(device)
@@ -384,18 +384,18 @@ if __name__=='__main__':
 
     #Setup learning rate scheduler if we are using one
     steps_per_epoch=len(train_loader)*len(range(seq_chunk,train_data.fixed_seq_length[PLANE_NAME]+1,seq_chunk)) #Number of optimization steps we take in each epoch (used for OneCycleLR)
-    # LR_scheduler=torch.optim.lr_scheduler.OneCycleLR(
-    #             optimizer,
-    #             max_lr=1e-3,
-    #             steps_per_epoch=steps_per_epoch,
-    #             epochs=n_epochs,
-    #             pct_start=0.1,
-    #         )
+    LR_scheduler=torch.optim.lr_scheduler.OneCycleLR(
+                optimizer,
+                max_lr=1e-3,
+                steps_per_epoch=steps_per_epoch,
+                epochs=n_epochs,
+                pct_start=0.1,
+            )
     # LR_scheduler=torch.optim.lr_scheduler.ReduceLROnPlateau(
     #             optimizer, mode='min', factor=0.5, patience=5, min_lr=1e-8
     #         )
-    LR_scheduler=torch.optim.lr_scheduler.CosineAnnealingLR(
-                optimizer, T_max=n_epochs, eta_min=1e-8)
+    # LR_scheduler=torch.optim.lr_scheduler.CosineAnnealingLR(
+    #             optimizer, T_max=n_epochs, eta_min=1e-8)
 
     #Initializes the model trainer class for later training
     train_obj=ModelTrainer(model,loss_fun,train_loader,valid_loader,
@@ -418,15 +418,15 @@ if __name__=='__main__':
     plot_dir_name='figs//'+model_name_save+'//'
     if not os.path.isdir(plot_dir_name):
         os.mkdir(plot_dir_name)
-    utils.plotTrainingLoss(train_logger,save_file=plot_dir_name+'loss_vs_seqslice'+'.svg',seq_cunk_conversion=RESAMPLING_FREQ)
+    utils.plotTrainingLoss(train_logger,save_file=plot_dir_name+'loss_vs_seqslice'+'.svg',seq_chunk_conversion=RESAMPLING_FREQ)
 
     #Plot Train and Valid Translation Accuracy
     utils.plotTrainValidAccuracies(train_logger,valid_logger,signal_type='trans_acc',save_file=plot_dir_name+'train_valid_transacc'+'.svg',
-                                seq_cunk_conversion=RESAMPLING_FREQ)
+                                seq_chunk_conversion=RESAMPLING_FREQ)
     
     #Plot Train and Valid Quaternion Accuracy
     utils.plotTrainValidAccuracies(train_logger,valid_logger,signal_type='quat_acc',save_file=plot_dir_name+'train_valid_quatacc'+'.svg',
-                                seq_cunk_conversion=RESAMPLING_FREQ)
+                                seq_chunk_conversion=RESAMPLING_FREQ)
     
     ###########################Model Testing###########################
     checkpoint_path='models//'+model_name_load+'.pt'

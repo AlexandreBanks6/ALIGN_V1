@@ -149,6 +149,13 @@ class ModelTrainer(nn.Module):
             # seq_chunk_rand=random.randint(0,self.seq_chunk-1) #Random offset for sequence slices, between 0 and seq_chunk-1
             # seq_slices=list(range(seq_chunk_rand+self.seq_chunk,self.seq_len-self.seq_chunk+1,self.seq_chunk))
 
+            #Init epoch metric accumulator
+            epoch_train = {
+            'loss':     {s: [] for s in seq_slices},
+            'quat_acc': {s: [] for s in seq_slices},
+            'trans_acc':{s: [] for s in seq_slices},
+            }
+
 
             #Loops through the training loader
             for data in tqdm(self.train_loader, desc="Training", leave=False,mininterval=1.0):
@@ -201,11 +208,11 @@ class ModelTrainer(nn.Module):
                 for seq_slice in tqdm(seq_slices,desc="Train Slice",leave=False,mininterval=1.0):
 
                     # Slice the sequence from prev_slice to current slice
-                    us_seq = us_seq_full[:, prev_slice:seq_slice, :, :, :]
-                    pose_tensor = pose_tensor_full[:, prev_slice:seq_slice, :]
-                    force_tensor = force_tensor_full[:, prev_slice:seq_slice, :]
-                    imu_tensor = imu_tensor_full[:, prev_slice:seq_slice, :]
-                    pad_mask = pad_mask_full[:, prev_slice:seq_slice]
+                    us_seq = us_seq_full[:, 0:seq_slice, :, :, :]
+                    pose_tensor = pose_tensor_full[:, 0:seq_slice, :]
+                    force_tensor = force_tensor_full[:, 0:seq_slice, :]
+                    imu_tensor = imu_tensor_full[:, 0:seq_slice, :]
+                    pad_mask = pad_mask_full[:, 0:seq_slice]
                     ##Only using specified input modalities##                    
                     signal_components = []
 
@@ -226,12 +233,12 @@ class ModelTrainer(nn.Module):
                     if self.model_type=='ALIGN':
                         hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
                         memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
-                        pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice-prev_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                        pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice-0,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                         loss=self.loss_fun(pred,target)
                     elif self.model_type=='ALIGN_AUX':
                         hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
                         memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
-                        pred,_,_,img_features=self.model(us_seq,signal_seq,hidden,memory,seq_slice-prev_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                        pred,_,_,img_features=self.model(us_seq,signal_seq,hidden,memory,seq_slice-0,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                         
                         #######Gets the teacher output for auxiliary loss
                         teacher_output=self.getSononetSPPredictions(us_seq)
@@ -240,7 +247,7 @@ class ModelTrainer(nn.Module):
                     elif self.model_type=='PROBENET':
                         #print('Entered Model Evaluation')
                         #pose_seq=signal_seq[:,:,:7]
-                        pred,aux_output,hidden_state=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=hidden_state) #Output is the predicted sequence and the auxiliary output                        
+                        pred,aux_output,_=self.model(us_seq,signal_seq,seq_slice-0,pad_mask,hidden_in=None) #Output is the predicted sequence and the auxiliary output                        
 
                         #pred=pred_seq[:,-1:,:]
 
@@ -270,9 +277,9 @@ class ModelTrainer(nn.Module):
                     #Backprop
                     if torch.isnan(loss):
                         self.optimizer.zero_grad()
-                        if self.model_type=='PROBENET':
-                            hidden_state=None #Reset hidden state
-                        prev_slice=seq_slice #Update previous slice for next iteration
+                        # if self.model_type=='PROBENET':
+                        #     hidden_state=None #Reset hidden state
+                        #prev_slice=seq_slice #Update previous slice for next iteration
                         continue
                     else:
                         self.optimizer.zero_grad()
@@ -280,8 +287,8 @@ class ModelTrainer(nn.Module):
                         total_norm=torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0) #Safety net to reduce chances of exloding gradients
                         if torch.isnan(total_norm) or torch.isinf(total_norm):
                             self.optimizer.zero_grad()
-                            if self.model_type=='PROBENET':
-                                hidden_state=None #Reset hidden state
+                            # if self.model_type=='PROBENET':
+                            #     hidden_state=None #Reset hidden state
                             #print(f"WARNING: NaN/Inf gradient norm ({total_norm:.4f}) at slice {seq_slice}. Skipping update.")
                         else:
                             self.optimizer.step()
@@ -291,8 +298,8 @@ class ModelTrainer(nn.Module):
                                 if isinstance(self.LR_scheduler,torch.optim.lr_scheduler.OneCycleLR):
                                     self.LR_scheduler.step() #Step every batch for one cycle lr
 
-                            if self.model_type=='PROBENET':
-                                hidden_state=[h.detach() for h in hidden_state]
+                            # if self.model_type=='PROBENET':
+                            #     hidden_state=[h.detach() for h in hidden_state]
 
                     
                     #Detach pred and target from computational graph, still on GPU
@@ -322,7 +329,7 @@ class ModelTrainer(nn.Module):
 
 
                     #########Log training loss per epoch per sequence slice and calculate training accuracy
-                    utils.logMetric(self.training_logger,'loss',seq_slice,loss.item())
+                    #utils.logMetric(self.training_logger,'loss',seq_slice,loss.item())
                     
                     
                     #Unormalize the translation
@@ -348,7 +355,7 @@ class ModelTrainer(nn.Module):
                     #     del pose_seq,pred_seq,non_nan_mask,non_nan_indices #valid_mask,valid_mask_indices,
                     #releases unused gpu cache
                     #torch.cuda.empty_cache()
-                    prev_slice=seq_slice #Update previous slice for next iteration
+                    #prev_slice=seq_slice #Update previous slice for next iteration
 
                     #Compute and log training accuracy
                     
@@ -359,12 +366,25 @@ class ModelTrainer(nn.Module):
                     #print('tran_quat_acc: '+str(train_quat_acc))
                     #print('train_trans_acc: '+str(train_trans_acc))
                     #Append training accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
-                    utils.logMetric(self.training_logger,'quat_acc',seq_slice,quat_acc.cpu().item())
-                    utils.logMetric(self.training_logger,'trans_acc',seq_slice,trans_acc.cpu().item())
+                    #utils.logMetric(self.training_logger,'quat_acc',seq_slice,quat_acc.cpu().item())
+                    #utils.logMetric(self.training_logger,'trans_acc',seq_slice,trans_acc.cpu().item())
+
+                    #Log the training loss and translation/quaternion accuracy for this epoch
+                    if not torch.isnan(loss):
+                        epoch_train['loss'][seq_slice].append(loss.item())
+                        epoch_train['quat_acc'][seq_slice].append(quat_acc.cpu().item())
+                        epoch_train['trans_acc'][seq_slice].append(trans_acc.cpu().item())
+
                     #Display training in pbar
             
             #######################Validation##################
+            seq_slices_valid = list(range(self.seq_chunk, self.seq_len-self.seq_chunk+1, self.seq_chunk))
             self.model.eval() #Set model to evaluation mode for this epoch
+            epoch_valid = {
+                    'loss':     {s: [] for s in seq_slices_valid},
+                    'quat_acc': {s: [] for s in seq_slices_valid},
+                    'trans_acc':{s: [] for s in seq_slices_valid},
+                }
             valid_loss_epoch = []  # Collect losses for THIS epoch only
             with torch.no_grad():
                 for data in tqdm(self.valid_loader, desc="Validation", leave=False,mininterval=1.0):
@@ -404,7 +424,7 @@ class ModelTrainer(nn.Module):
 
                     hidden_state=None
                     #prev_slice=0
-                    seq_slices_valid = list(range(self.seq_chunk, self.seq_len-self.seq_chunk+1, self.seq_chunk))
+                    
                     #seq_slices_valid = list(range(self.seq_chunk, self.seq_len, self.seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
                     # if self.seq_len - 1 not in seq_slices_valid:
                     #     seq_slices_valid.append(self.seq_len - 1)
@@ -483,7 +503,7 @@ class ModelTrainer(nn.Module):
                             continue
 
                         #Log validation loss per epoch per sequence slice and calculate training accuracy
-                        utils.logMetric(self.valid_logger,'loss',seq_slice,loss.item()) 
+                        #utils.logMetric(self.valid_logger,'loss',seq_slice,loss.item()) 
 
                         valid_loss_epoch.append(loss.item()) #Collects losses just for this epoch
 
@@ -518,18 +538,25 @@ class ModelTrainer(nn.Module):
                         #valid_quat_acc=valid_quat_acc/valid_total
                         #valid_trans_acc=valid_trans_acc/valid_total
                         #Append validation accuracy as a list to the dictionary, where each element in list corresponds to a seq_len
-                        utils.logMetric(self.valid_logger,'quat_acc',seq_slice,quat_acc.cpu().item())
-                        utils.logMetric(self.valid_logger,'trans_acc',seq_slice,trans_acc.cpu().item())
+                        #utils.logMetric(self.valid_logger,'quat_acc',seq_slice,quat_acc.cpu().item())
+                        #utils.logMetric(self.valid_logger,'trans_acc',seq_slice,trans_acc.cpu().item())
                         #prev_slice=seq_slice #Update previous slice for next iteration
+
+                        if not torch.isnan(loss):
+                            epoch_valid['loss'][seq_slice].append(loss.item())
+                            epoch_valid['quat_acc'][seq_slice].append(quat_acc.cpu().item())
+                            epoch_valid['trans_acc'][seq_slice].append(trans_acc.cpu().item())
+                            valid_loss_epoch.append(loss.item())
 
                     
             
             #We compute the average trans and quat error across all sequences for this epoch, if error is lower (better accuracy) we save this model as a checkpoint
-            valid_trans_erors=[self.valid_logger['trans_acc'][s][-1] for s in self.valid_logger['trans_acc']] #Extracts the translation accuracies for this epoch (accuracies across all slices)
-            valid_quat_errors=[self.valid_logger['quat_acc'][s][-1] for s in self.valid_logger['quat_acc']]
+            valid_trans_errors=[v for s in seq_slices_valid for v in epoch_valid['trans_acc'][s]] #Extracts the translation accuracies for this epoch (accuracies across all slices)
+            valid_quat_errors=[v for s in seq_slices_valid for v in epoch_valid['quat_acc'][s]]
+            valid_loss_all  = [v for s in seq_slices_valid for v in epoch_valid['loss'][s]]
             
             #Check that we have valid errors before averaging
-            if len(valid_trans_erors)==0 or len(valid_quat_errors)==0 or len(valid_loss_epoch)==0:
+            if len(valid_trans_errors)==0 or len(valid_quat_errors)==0 or len(valid_loss_epoch)==0:
                 #print(f"WARNING: Epoch {epoch} produced no valid validation metrics. "
                      # f"All losses were NaN. Check for gradient explosion in training.")
                 pbar.set_postfix_str(f'Epoch {epoch}: no valid metrics (all NaN)')
@@ -537,21 +564,21 @@ class ModelTrainer(nn.Module):
                 
                 
             
-            valid_trans_error_avg=float(sum(valid_trans_erors) / len(valid_trans_erors))
-            valid_trans_error_std=float((sum((x - valid_trans_error_avg)**2 for x in valid_trans_erors) / len(valid_trans_erors))**0.5)
+            valid_trans_error_avg=float(sum(valid_trans_errors) / len(valid_trans_errors))
+            valid_trans_error_std=float((sum((x - valid_trans_error_avg)**2 for x in valid_trans_errors) / len(valid_trans_errors))**0.5)
 
             valid_quat_error_avg=float(sum(valid_quat_errors) / len(valid_quat_errors))
             valid_quat_error_std=float((sum((x - valid_quat_error_avg)**2 for x in valid_quat_errors) / len(valid_quat_errors))**0.5)
             
-            valid_loss_avg=sum(valid_loss_epoch) / len(valid_loss_epoch) #Average validation loss across all sequence slices
+            valid_loss_avg=sum(valid_loss_all) / len(valid_loss_all) #Average validation loss across all sequence slices
             
             if valid_loss_avg<self.best_valid_loss:
                 self.saveCheckpoint(epoch,valid_loss_avg,valid_trans_error_avg,valid_trans_error_std,valid_quat_error_avg,valid_quat_error_std)
             
             #Compute average training accuracies across all sequences for this epoch for the progress bar update
-            train_trans_erors=[self.training_logger['trans_acc'][s][-1] for s in self.training_logger['trans_acc']] #Extracts the translation accuracies for this epoch (accuracies across all slices)
-            train_quat_errors=[self.training_logger['quat_acc'][s][-1] for s in self.training_logger['quat_acc']]
-            train_trans_error_avg=sum(train_trans_erors) / len(train_trans_erors)
+            train_trans_errors=[v for s in seq_slices for v in epoch_train['trans_acc'][s]] #Extracts the translation accuracies for this epoch (accuracies across all slices)
+            train_quat_errors=[v for s in seq_slices for v in epoch_train['quat_acc'][s]]
+            train_trans_error_avg=sum(train_trans_errors) / len(train_trans_errors)
             train_quat_error_avg=sum(train_quat_errors) / len(train_quat_errors)
 
             #Update progress bar
@@ -564,6 +591,27 @@ class ModelTrainer(nn.Module):
                     self.LR_scheduler.step(valid_loss_avg) #Step every epoch for ReduceLROnPlateau
                 elif isinstance(self.LR_scheduler,torch.optim.lr_scheduler.CosineAnnealingLR):
                     self.LR_scheduler.step() #Step every epoch for CosineAnnealingLR
+
+
+            #----------Logging Final Results-------------
+            for seq_slice in seq_slices:
+                for metric in ['loss', 'quat_acc', 'trans_acc']:
+                    vals = epoch_train[metric][seq_slice]
+                    if vals:
+                        utils.logMetric(
+                            self.training_logger, metric, seq_slice,
+                            sum(vals) / len(vals)   # epoch average
+                        )
+
+            for seq_slice in seq_slices_valid:
+                for metric in ['loss', 'quat_acc', 'trans_acc']:
+                    vals = epoch_valid[metric][seq_slice]
+                    if vals:
+                        utils.logMetric(
+                            self.valid_logger, metric, seq_slice,
+                            sum(vals) / len(vals)
+                        )
+            
         
         #Saves the loggers to the logs folder
         with open(self.train_logger_save_path,"w") as f:

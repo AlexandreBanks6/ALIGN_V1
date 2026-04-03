@@ -8,6 +8,8 @@ import torch
 import torch.nn.functional as F
 import torch.nn as nn
 import matplotlib.pyplot as plt
+import matplotlib.cm as cm
+from matplotlib.lines import Line2D
 import math
 import json
 from ignite.metrics import SSIM
@@ -354,90 +356,161 @@ def quatMultiplyTorch(q1,q2):
 
 
 #########################Results Plotting Functions#######################
-def plotTrainingLoss(training_logger,save_file=None,seq_cunk_conversion=None): #Plots training loss against epochs as multiple lines depending on sequence slice
-    loss_dict=training_logger['loss']
-    num_slices=len(loss_dict) #The number of slices that we looped through in training
-    ncols=3
-    nrows=math.ceil(num_slices/ncols)
-    fig, axs = plt.subplots(nrows, ncols)
-    fig.set_size_inches(18.5, 10.5)
-    axs = axs.flatten()
 
-    #Loop for the seq_slice and losses array in the dict
-    #Sort the loss_dict.items() based on seq_slice length
+def avgAcrossSlices(data_dict, sorted_slices, unit_mult=1.0):
+    """
+    Average metric across all sequence slices per epoch.
+    Returns list of length = max_epochs.
+    """
+    all_lists = [
+        [v * unit_mult for v in data_dict[s]]
+        for s in sorted_slices if s in data_dict and data_dict[s]
+    ]
+    if not all_lists:
+        return []
+    max_len = max(len(l) for l in all_lists)
+    return [
+        float(np.mean([l[i] for l in all_lists if i < len(l)]))
+        for i in range(max_len)
+    ]
 
-    for i, (seq_slice, losses) in enumerate(sorted(loss_dict.items())):
-        axs[i].plot(losses)
-        if seq_cunk_conversion is not None:
-            axs[i].set_title(f"Loss vs. Seq Slice: {float(seq_slice)/seq_cunk_conversion} (s)")
+def plotTrainingLoss(training_logger, save_file=None, seq_chunk_conversion=None):
+    """
+    Two-panel figure:
+    Left:  one line per sequence slice (coloured by length)
+    Right: single line = mean across all slices → overall learning curve
+    X-axis for both: epoch (requires per-epoch logging)
+    """
+    loss_dict = training_logger['loss']
+    sorted_slices = sorted(loss_dict.keys(), key=lambda x: float(x))
+    n_slices = len(sorted_slices)
+
+    if n_slices == 0:
+        return
+
+    colors = cm.viridis(np.linspace(0.1, 0.9, n_slices))
+
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+
+    # ── Left: per-slice lines ────────────────────────────────────────────────
+    for slice_key, color in zip(sorted_slices, colors):
+        losses = loss_dict[slice_key]
+        if not losses:
+            continue
+        if seq_chunk_conversion:
+            label = f"{float(slice_key) / seq_chunk_conversion:.1f}s"
         else:
-            axs[i].set_title(f"Loss vs. Seq Slice: {seq_slice} (samples)")
-        axs[i].set_xlabel("Training Step")
-        axs[i].set_ylabel("Loss")
-    
-    #Turn off any extra plots in the subplots
-    for j in range(i+1, len(axs)):
-        axs[j].axis('off')
-    plt.tight_layout()
-    #plt.show()
-    
+            label = str(slice_key)
+        axes[0].plot(losses, color=color, linewidth=1.5, alpha=0.85, label=label)
 
-    if save_file is not None:
-        fig.savefig(save_file,format='svg',dpi=600)
+    axes[0].set_xlabel("Epoch")
+    axes[0].set_ylabel("Loss")
+    axes[0].set_title("Training Loss per Sequence Length")
+    axes[0].legend(fontsize=7, ncol=2, loc='upper right',
+                   title="Seq length", title_fontsize=7)
+    axes[0].grid(True, alpha=0.3)
+
+    # ── Right: mean across slices ────────────────────────────────────────────
+    avg_losses = avgAcrossSlices(loss_dict, sorted_slices)
+    if avg_losses:
+        axes[1].plot(avg_losses, color='steelblue', linewidth=2.0)
+
+    axes[1].set_xlabel("Epoch")
+    axes[1].set_ylabel("Loss")
+    axes[1].set_title("Mean Training Loss (All Sequence Lengths)")
+    axes[1].grid(True, alpha=0.3)
+
+    plt.tight_layout()
+    if save_file:
+        fig.savefig(save_file, format='svg', dpi=600)
     plt.close(fig)
 
 
-def plotTrainValidAccuracies(training_logger, valid_logger,signal_type='quat_acc',save_file=None,trans_units='cm',seq_cunk_conversion=None): #Plots training and validation accuracies on same plots against epochs, with different plots for difference seq_slices
-    
+def plotTrainValidAccuracies(training_logger, valid_logger,
+                              signal_type='quat_acc',
+                              save_file=None,
+                              trans_units='cm',
+                              seq_chunk_conversion=None):
+    """
+    Two-panel figure:
+    Left:  per-slice train (solid) vs valid (dashed), coloured by sequence length
+    Right: mean across slices for train vs valid → clean learning curve
+    X-axis: epoch
+    """
     train_dict = training_logger[signal_type]
     valid_dict = valid_logger[signal_type]
-    num_slices = len(train_dict)
-    ncols = 3
-    nrows = math.ceil(num_slices / ncols)
+    sorted_slices = sorted(train_dict.keys(), key=lambda x: float(x))
+    n_slices = len(sorted_slices)
 
-    fig, axs = plt.subplots(nrows, ncols)
-    fig.set_size_inches(18.5, 10.5)
-    axs = axs.flatten()
-    
-    for i, seq_slice in enumerate(sorted(train_dict.keys())):
-        if (seq_slice not in train_dict) or (seq_slice not in valid_dict):
-            continue
-        train_acc = train_dict[seq_slice]
-        valid_acc = valid_dict[seq_slice]
-        if signal_type=='trans_acc' and trans_units=='cm':
-            #Convert m to cm
-            train_acc=[val*100 for val in train_acc]
-            valid_acc=[val*100 for val in valid_acc]
+    if n_slices == 0:
+        return
 
-        axs[i].plot(train_acc, label='Train')
-        axs[i].plot(valid_acc, label='Valid')
-        if signal_type=='trans_acc':
-            signal_title="Translation Error"
+    unit_mult = 100.0 if (signal_type == 'trans_acc' and trans_units == 'cm') else 1.0
+    ylabel    = ("Angular Error (deg)"
+                 if signal_type == 'quat_acc'
+                 else f"Translation Error ({trans_units})")
+    title_str = ("Rotation Error"
+                 if signal_type == 'quat_acc'
+                 else "Translation Error")
+
+    colors = cm.viridis(np.linspace(0.1, 0.9, n_slices))
+
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+
+    # ── Left: per-slice train (solid) + valid (dashed) ──────────────────────
+    for slice_key, color in zip(sorted_slices, colors):
+        train_acc = [v * unit_mult for v in train_dict.get(slice_key, [])]
+        valid_acc = [v * unit_mult for v in valid_dict.get(slice_key, [])]
+        if seq_chunk_conversion:
+            label = f"{float(slice_key) / seq_chunk_conversion:.1f}s"
         else:
-            signal_title="Quaternion Error"
+            label = str(slice_key)
+        if train_acc:
+            axes[0].plot(train_acc, color=color, linewidth=1.5,
+                         alpha=0.85, linestyle='-')
+        if valid_acc:
+            axes[0].plot(valid_acc, color=color, linewidth=1.5,
+                         alpha=0.85, linestyle='--')
 
-        if seq_cunk_conversion is not None:
-            axs[i].set_title(signal_title+f" vs Seq Slice: {float(seq_slice)/seq_cunk_conversion} (s)")
-        else:
-            axs[i].set_title(signal_title+f" vs Seq Slice: {seq_slice} (samples)")
+    # Shared legend: colour = slice length, style = train/valid
+    legend_style = [
+        Line2D([0], [0], color='black', linestyle='-',  label='Train'),
+        Line2D([0], [0], color='black', linestyle='--', label='Valid'),
+    ]
+    # Colour legend for a few representative slices
+    n_legend = min(n_slices, 5)
+    step = max(1, n_slices // n_legend)
+    legend_color = [
+        Line2D([0], [0], color=colors[i], linewidth=2,
+               label=(f"{float(sorted_slices[i]) / seq_chunk_conversion:.1f}s"
+                      if seq_chunk_conversion else str(sorted_slices[i])))
+        for i in range(0, n_slices, step)
+    ]
+    axes[0].legend(handles=legend_style + legend_color,
+                   fontsize=7, loc='upper right', ncol=2)
+    axes[0].set_xlabel("Epoch")
+    axes[0].set_ylabel(ylabel)
+    axes[0].set_title(f"{title_str} per Sequence Length\n(solid=train, dashed=valid)")
+    axes[0].grid(True, alpha=0.3)
 
-        axs[i].set_xlabel("Epoch")
-        if signal_type=='quat_acc':
-            axs[i].set_ylabel("Angular Error (deg)")
-        elif signal_type=='trans_acc':
-            axs[i].set_ylabel('Translation Error ('+trans_units+')')
+    # ── Right: mean across slices ────────────────────────────────────────────
+    avg_train = avgAcrossSlices(train_dict, sorted_slices, unit_mult)
+    avg_valid = avgAcrossSlices(valid_dict, sorted_slices, unit_mult)
 
-        axs[i].legend()
+    if avg_train:
+        axes[1].plot(avg_train, color='steelblue',  linewidth=2.0, label='Train')
+    if avg_valid:
+        axes[1].plot(avg_valid, color='orangered', linewidth=2.0, label='Valid')
 
-    for j in range(i+1, len(axs)):
-        axs[j].axis('off')
+    axes[1].set_xlabel("Epoch")
+    axes[1].set_ylabel(ylabel)
+    axes[1].set_title(f"Mean {title_str} (All Sequence Lengths)")
+    axes[1].legend()
+    axes[1].grid(True, alpha=0.3)
 
     plt.tight_layout()
-    #plt.show()
-    
-
-    if save_file is not None:
-        fig.savefig(save_file,format='svg',dpi=600)
+    if save_file:
+        fig.savefig(save_file, format='svg', dpi=600)
     plt.close(fig)
 
 
