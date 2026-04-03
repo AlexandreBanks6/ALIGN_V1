@@ -80,8 +80,9 @@ if __name__=='__main__':
 
     ####Data Parameters####
     PHANTOM_DATA_ROOT='..\\..\\..\\Data\\ALIGN_PhantomData\\'
-    validation_split=0.15 #15% of data is used for validation
-    test_split=0.15 #15% of data is used for testing
+    validation_split=0.85
+    # validation_split=0.15 #15% of data is used for validation
+    # test_split=0.15 #15% of data is used for testing
     US_FRAMESIZE=(156,156)
     PLANE_NAME='HC' #This is worst performing SP
     FIXED_SEQUENCE_LENGTH={'AC':10.0,'FL':16.0,'HC':18.0,'TCD':16.0} #in seconds (average total seq length is 18.0 seconds)
@@ -122,28 +123,28 @@ if __name__=='__main__':
     np.random.seed(random_seed)
     
 
-    # trainval_scans=[x for x in range(15,90)] #if x not in [37,39]] #ignores certain scans (39 because it seemed to cause problems for ProbeNet memory)
-    # test_scans=[x for x in range(90,101)]
+    trainval_scans=[x for x in range(15,90)] #if x not in [37,39]] #ignores certain scans (39 because it seemed to cause problems for ProbeNet memory)
+    test_scans=[x for x in range(90,101)]
 
 
-    # valid_size=int(len(trainval_scans)*(1-validation_split)) #Number of scans that will be used in validation
-    # valid_scans=random.sample(trainval_scans,valid_size)
-    # train_scans=[x for x in trainval_scans if x not in valid_scans]
+    valid_size=int(len(trainval_scans)*(1-validation_split)) #Number of scans that will be used in validation
+    valid_scans=random.sample(trainval_scans,valid_size)
+    train_scans=[x for x in trainval_scans if x not in valid_scans]
 
 
-    all_scans=[x for x in range(15,101)]
+    # all_scans=[x for x in range(15,101)]
 
-    #Computing dataset sizes
-    train_size=int(len(all_scans)*(1-validation_split-test_split)) #Number of scans that will be used in training
-    valid_size=int(len(all_scans)*validation_split) #Number of scans that will be used in validation
-    test_size=int(len(all_scans)*test_split) #Number of scans that will be used in testing
+    # #Computing dataset sizes (random distribution)
+    # train_size=int(len(all_scans)*(1-validation_split-test_split)) #Number of scans that will be used in training
+    # valid_size=int(len(all_scans)*validation_split) #Number of scans that will be used in validation
+    # test_size=int(len(all_scans)*test_split) #Number of scans that will be used in testing
     
-    #Extracting numbers corresponding to scans for each train/valid/test set
-    train_scans=random.sample(all_scans,train_size)
+    # #Extracting numbers corresponding to scans for each train/valid/test set
+    # train_scans=random.sample(all_scans,train_size)
 
-    remaining_scans=[x for x in all_scans if x not in train_scans]
-    valid_scans=random.sample(remaining_scans,valid_size)
-    test_scans=[x for x in remaining_scans if x not in valid_scans]   
+    # remaining_scans=[x for x in all_scans if x not in train_scans]
+    # valid_scans=random.sample(remaining_scans,valid_size)
+    # test_scans=[x for x in remaining_scans if x not in valid_scans]   
 
     
 
