@@ -132,7 +132,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWDebugging12' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWDebugging13' #Name of parameter we are looping, 1) CHANGE THIS
     #SEQ_CHUNKS=[]
     #Put looping parameter here
     #for seq_chunk in SEQ_CHUNKS: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS

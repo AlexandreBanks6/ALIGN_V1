@@ -110,25 +110,31 @@ class ModelTrainer(nn.Module):
             print(f"Loaded checkpoint from epoch {self.start_epoch}, best validation error: {self.best_valid_loss:.4f}")
 
         
-    def getSononetSPPredictions(self,us_seq):
-        with torch.no_grad(): #Computes the output of sononet to find auxiliary loss
-            img_dim=self.train_loader.dataset.us_framesize #Dimensions of input frames
-            frame_seq=us_seq.contiguous().view(-1,img_dim[0]*img_dim[1])
-            frame_seq = 255. * (frame_seq - frame_seq.mean(1, keepdim=True))/frame_seq.std(1, keepdim=True)
-            #frame_seq=255.*frame_seq #For now we unormalize by multiplying by 255, line above is what was in Droste 
-            frame_seq = frame_seq.view(-1, 1, img_dim[0], img_dim[1])
-            # teacher_output = self.teacher(frame_seq_)[0]
-            teacher_output = []
-            for frame in frame_seq.unbind(0): #Loops for all frames in batch*sequences
-                this_output = self.teacher_model(frame.unsqueeze(0))[0] #Makes predictions and gets the feature output
-                teacher_output.append(this_output)
-            teacher_output = torch.cat(teacher_output, dim=0)
-            #print('teacher_output 1: '+str(teacher_output))
-            teacher_output = F.softmax(teacher_output, dim=1) #Passes through softmax
-            #print('teacher_output 2: '+str(teacher_output))
-            # teacher_preds += teacher_output.sum(0).cpu()
-            teacher_output = teacher_output.view(
-                *frame_seq.shape[:2], -1)
+    def getSononetSPPredictions(self, us_seq):
+        # Explicitly extract B and T at the start
+        B, T, C, H, W = us_seq.shape                    
+        img_dim = self.train_loader.dataset.us_framesize
+
+        # Reshape to (B*T, 1, H, W) for processing
+        frame_seq = us_seq.contiguous().view(B*T, C, H, W) # (B*T, 1, H, W)
+
+        # Normalize per frame
+        frame_seq_flat = frame_seq.view(B*T, -1)            # (B*T, H*W)
+        frame_seq_flat = 255. * (
+            frame_seq_flat - frame_seq_flat.mean(1, keepdim=True)
+        ) / frame_seq_flat.std(1, keepdim=True)
+        frame_seq = frame_seq_flat.view(B*T, 1, H, W)       # (B*T, 1, H, W)
+
+        # Process frame by frame (keeping original approach)
+        teacher_output = []
+        for frame in frame_seq.unbind(0):
+            this_output = self.teacher_model(frame.unsqueeze(0))[0]
+            teacher_output.append(this_output)
+        teacher_output = torch.cat(teacher_output, dim=0)   # (B*T, 14)
+        teacher_output = F.softmax(teacher_output, dim=1)   # (B*T, 14)
+
+        teacher_output = teacher_output.reshape(B, T, -1)      # (B, T, 14)
+
         return teacher_output
 
     def trainWithSeqSlices(self):
@@ -205,6 +211,12 @@ class ModelTrainer(nn.Module):
                 #train_trans_acc=0.0
                 #train_total=0
 
+                #Precompute sononet loss to save time because it doesn't change across sequence slices
+                with torch.no_grad():
+                    teacher_output_full=None
+                    if self.model_type=='ALIGN_AUX' or self.model_type=='PROBENET':
+                        teacher_output_full=self.getSononetSPPredictions(us_seq_full)
+
                 for seq_slice in tqdm(seq_slices,desc="Train Slice",leave=False,mininterval=1.0):
 
                     # Slice the sequence from prev_slice to current slice
@@ -241,7 +253,7 @@ class ModelTrainer(nn.Module):
                         pred,_,_,img_features=self.model(us_seq,signal_seq,hidden,memory,seq_slice-prev_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                         
                         #######Gets the teacher output for auxiliary loss
-                        teacher_output=self.getSononetSPPredictions(us_seq)
+                        teacher_output=teacher_output_full[:, prev_slice:seq_slice, :]
                         loss=self.loss_fun(pred,target,img_features,teacher_output)
 
                     elif self.model_type=='PROBENET':
@@ -271,7 +283,7 @@ class ModelTrainer(nn.Module):
                         #plane_names=[plane_names[i] for i in non_nan_indices]
 
                         #######Gets the teacher output for auxiliary loss
-                        teacher_output=self.getSononetSPPredictions(us_seq)
+                        teacher_output=teacher_output_full[:, prev_slice:seq_slice, :]
                         loss=self.loss_fun(pred,target,aux_output,teacher_output,pad_mask)
 
                     #Backprop
@@ -424,6 +436,10 @@ class ModelTrainer(nn.Module):
 
                     hidden_state=None
                     #prev_slice=0
+                    with torch.no_grad():
+                        teacher_output_full_valid=None
+                        if self.model_type=='ALIGN_AUX' or self.model_type=='PROBENET':
+                            teacher_output_full_valid=self.getSononetSPPredictions(us_seq_full)
                     
                     #seq_slices_valid = list(range(self.seq_chunk, self.seq_len, self.seq_chunk)) #seq_chunk=20, seq_len=180; 20 (2s)->180 (18s) at 20 (2s) intervals
                     # if self.seq_len - 1 not in seq_slices_valid:
@@ -468,7 +484,7 @@ class ModelTrainer(nn.Module):
                             pred,_,_,img_features=self.model(us_seq,signal_seq,hidden,memory,seq_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                             
                             #######Gets the teacher output for auxiliary loss
-                            teacher_output=self.getSononetSPPredictions(us_seq)
+                            teacher_output=teacher_output_full_valid[:, 0:seq_slice, :]
                             loss=self.loss_fun(pred,target,img_features,teacher_output)
                         elif self.model_type=='PROBENET':
                             #pose_seq=signal_seq[:,:,:7]
@@ -492,7 +508,7 @@ class ModelTrainer(nn.Module):
                             # non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
                             # plane_names=[plane_names[i] for i in non_nan_indices]
 
-                            teacher_output=self.getSononetSPPredictions(us_seq)
+                            teacher_output=teacher_output_full_valid[:, 0:seq_slice, :]
 
                             loss=self.loss_fun(pred,target,aux_output,teacher_output,pad_mask)
 

@@ -132,8 +132,8 @@ class ProbeNetLoss(nn.Module):
         aux_output=F.log_softmax(aux_output,-1) #Passes the output through a log(softmax()) layer => size (B,seq_len,14)
 
         # Reshape to (B*seq_len, 14)        
-        aux_output_flat = aux_output.view(B*seq_len, num_classes)
-        teacher_output_flat = teacher_output.view(B*seq_len, num_classes)
+        aux_output_flat = aux_output.reshape(B*seq_len, num_classes)
+        teacher_output_flat = teacher_output.reshape(B*seq_len, num_classes)
         #aux_output=torch.clamp(aux_output,-100.0,100.0) #Clamp softmax output to ensure numbers aren't too large
         #aux_output=aux_output.view(aux_output.shape[0]*aux_output.shape[1],aux_output.shape[2],aux_output.shape[3]) #=> size (B*seq_len,14)
 
