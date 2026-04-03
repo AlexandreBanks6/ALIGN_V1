@@ -208,11 +208,11 @@ class ModelTrainer(nn.Module):
                 for seq_slice in tqdm(seq_slices,desc="Train Slice",leave=False,mininterval=1.0):
 
                     # Slice the sequence from prev_slice to current slice
-                    us_seq = us_seq_full[:, 0:seq_slice, :, :, :]
-                    pose_tensor = pose_tensor_full[:, 0:seq_slice, :]
-                    force_tensor = force_tensor_full[:, 0:seq_slice, :]
-                    imu_tensor = imu_tensor_full[:, 0:seq_slice, :]
-                    pad_mask = pad_mask_full[:, 0:seq_slice]
+                    us_seq = us_seq_full[:, prev_slice:seq_slice, :, :, :]
+                    pose_tensor = pose_tensor_full[:, prev_slice:seq_slice, :]
+                    force_tensor = force_tensor_full[:, prev_slice:seq_slice, :]
+                    imu_tensor = imu_tensor_full[:, prev_slice:seq_slice, :]
+                    pad_mask = pad_mask_full[:, prev_slice:seq_slice]
                     ##Only using specified input modalities##                    
                     signal_components = []
 
@@ -233,12 +233,12 @@ class ModelTrainer(nn.Module):
                     if self.model_type=='ALIGN':
                         hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
                         memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
-                        pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice-0,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                        pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice-prev_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                         loss=self.loss_fun(pred,target)
                     elif self.model_type=='ALIGN_AUX':
                         hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
                         memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
-                        pred,_,_,img_features=self.model(us_seq,signal_seq,hidden,memory,seq_slice-0,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                        pred,_,_,img_features=self.model(us_seq,signal_seq,hidden,memory,seq_slice-prev_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                         
                         #######Gets the teacher output for auxiliary loss
                         teacher_output=self.getSononetSPPredictions(us_seq)
@@ -247,7 +247,7 @@ class ModelTrainer(nn.Module):
                     elif self.model_type=='PROBENET':
                         #print('Entered Model Evaluation')
                         #pose_seq=signal_seq[:,:,:7]
-                        pred,aux_output,_=self.model(us_seq,signal_seq,seq_slice-0,pad_mask,hidden_in=None) #Output is the predicted sequence and the auxiliary output                        
+                        pred,aux_output,hidden_state=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=hidden_state) #Output is the predicted sequence and the auxiliary output                        
 
                         #pred=pred_seq[:,-1:,:]
 
@@ -277,9 +277,9 @@ class ModelTrainer(nn.Module):
                     #Backprop
                     if torch.isnan(loss):
                         self.optimizer.zero_grad()
-                        # if self.model_type=='PROBENET':
-                        #     hidden_state=None #Reset hidden state
-                        #prev_slice=seq_slice #Update previous slice for next iteration
+                        if self.model_type=='PROBENET':
+                            hidden_state=None #Reset hidden state
+                        prev_slice=seq_slice #Update previous slice for next iteration
                         continue
                     else:
                         self.optimizer.zero_grad()
@@ -287,8 +287,8 @@ class ModelTrainer(nn.Module):
                         total_norm=torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0) #Safety net to reduce chances of exloding gradients
                         if torch.isnan(total_norm) or torch.isinf(total_norm):
                             self.optimizer.zero_grad()
-                            # if self.model_type=='PROBENET':
-                            #     hidden_state=None #Reset hidden state
+                            if self.model_type=='PROBENET':
+                                hidden_state=None #Reset hidden state
                             #print(f"WARNING: NaN/Inf gradient norm ({total_norm:.4f}) at slice {seq_slice}. Skipping update.")
                         else:
                             self.optimizer.step()
@@ -298,8 +298,8 @@ class ModelTrainer(nn.Module):
                                 if isinstance(self.LR_scheduler,torch.optim.lr_scheduler.OneCycleLR):
                                     self.LR_scheduler.step() #Step every batch for one cycle lr
 
-                            # if self.model_type=='PROBENET':
-                            #     hidden_state=[h.detach() for h in hidden_state]
+                            if self.model_type=='PROBENET':
+                                hidden_state=[h.detach() for h in hidden_state]
 
                     
                     #Detach pred and target from computational graph, still on GPU
@@ -355,7 +355,7 @@ class ModelTrainer(nn.Module):
                     #     del pose_seq,pred_seq,non_nan_mask,non_nan_indices #valid_mask,valid_mask_indices,
                     #releases unused gpu cache
                     #torch.cuda.empty_cache()
-                    #prev_slice=seq_slice #Update previous slice for next iteration
+                    prev_slice=seq_slice #Update previous slice for next iteration
 
                     #Compute and log training accuracy
                     

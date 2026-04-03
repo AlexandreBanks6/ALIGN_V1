@@ -90,8 +90,8 @@ if __name__=='__main__':
     seq_chunk=int(3.0*RESAMPLING_FREQ) #We pass different length chunks of a sequence and get model to predict final pose based on that
 
     ####Checkpoint Save/Load Names####
-    base_model_name_save='model_PROBENET_Apr2' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
-    base_model_name_load='model_PROBENET_Apr2'
+    base_model_name_save='model_PROBENET_Apr3' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
+    base_model_name_load='model_PROBENET_Apr3'
 
     ####Data Loader Parameters####
     n_epochs=100
@@ -132,7 +132,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWDebugging11' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWDebugging12' #Name of parameter we are looping, 1) CHANGE THIS
     #SEQ_CHUNKS=[]
     #Put looping parameter here
     #for seq_chunk in SEQ_CHUNKS: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
