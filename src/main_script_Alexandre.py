@@ -132,7 +132,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWDebugging7' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWDebugging8' #Name of parameter we are looping, 1) CHANGE THIS
     #SEQ_CHUNKS=[]
     #Put looping parameter here
     #for seq_chunk in SEQ_CHUNKS: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
@@ -391,9 +391,11 @@ if __name__=='__main__':
     #             epochs=n_epochs,
     #             pct_start=0.1,
     #         )
-    LR_scheduler=torch.optim.lr_scheduler.ReduceLROnPlateau(
-                optimizer, mode='min', factor=0.5, patience=5, min_lr=1e-8
-            )
+    # LR_scheduler=torch.optim.lr_scheduler.ReduceLROnPlateau(
+    #             optimizer, mode='min', factor=0.5, patience=5, min_lr=1e-8
+    #         )
+    LR_scheduler=torch.optim.lr_scheduler.CosineAnnealingLR(
+                optimizer, T_max=n_epochs, eta_min=1e-8)
 
     #Initializes the model trainer class for later training
     train_obj=ModelTrainer(model,loss_fun,train_loader,valid_loader,
