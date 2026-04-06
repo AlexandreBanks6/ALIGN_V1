@@ -9,6 +9,8 @@ from probenet_utils import utils
 from probenet_models.mobilenetv2 import MobileNetV2
 from probenet_models.cgru import ConvGRU
 
+from utils import quat_to_rot6d
+
 
 
 
@@ -822,6 +824,7 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
                  scale_rotation=1,
                  use_batchnorm=False,
                  rnn_flip=True,
+                 use_6D_rotinput=False,
                  ):
         super().__init__()
         self.input_data_modalities=input_data_modalities
@@ -829,7 +832,10 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         self.scale_rotation=scale_rotation
         self.use_batchnorm=use_batchnorm
         self.rnn_flip=rnn_flip
-        concat_dims=input_data_modalities['is_quat']*4+input_data_modalities['is_trans']*3+input_data_modalities['is_force']*3+input_data_modalities['is_gyro']*3+input_data_modalities['is_accel']*3
+        self.use_6D_rotinput=use_6D_rotinput
+
+
+        concat_dims=(input_data_modalities['is_quat']*4 if not self.use_6D_rotinput else 6)+input_data_modalities['is_trans']*3+input_data_modalities['is_force']*3+input_data_modalities['is_gyro']*3+input_data_modalities['is_accel']*3
         
         #####Define Image Feature Extractor#####
         self.MNet=MobileNetV2(in_channels=1,width_mult=width_mult,bn_momentum=bn_momentum,pretrain=pretrained_mnet)
@@ -958,6 +964,16 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         #####Passes Through MobileNet#####
         aux_output=None #Initializes auxiliary output
         B,SEQ_LEN,C,H,W=input_images.shape
+
+        #Convert quaternion input to 6D representation if enabled
+        if self.use_6D_rotinput and self.input_data_modalities['is_quat']:
+            quat_input=input_signals[:,:, :4] #(B,seq_len,4)
+            other_input=input_signals[:,:, 4:] #(B,seq_len,N-4)
+            #Convert to 6D using Zhou et al. 2019 representation
+            rot6d_input=quat_to_rot6d(quat_input)
+            input_signals=torch.cat([rot6d_input,other_input],dim=2) #(B,seq_len,6+N-4)
+
+
         input_images_reshaped=input_images.reshape(B*SEQ_LEN,C,H,W)
         mnet_output=self.MNet(input_images_reshaped) #(B*seq_len,features,H',W')
         mnet_output=self.post_MNet(mnet_output) #(B*seq_len,features,1,1)

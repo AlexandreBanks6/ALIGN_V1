@@ -92,8 +92,8 @@ if __name__=='__main__':
     seq_chunk=int(3.0*RESAMPLING_FREQ) #We pass different length chunks of a sequence and get model to predict final pose based on that
 
     ####Checkpoint Save/Load Names####
-    base_model_name_save='model_PROBENET_Apr3' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
-    base_model_name_load='model_PROBENET_Apr3'
+    base_model_name_save='model_PROBENET_Apr5' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
+    base_model_name_load='model_PROBENET_Apr5'
 
     ####Data Loader Parameters####
     n_epochs=100
@@ -149,7 +149,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWDebugging14' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWDebugging15' #Name of parameter we are looping, 1) CHANGE THIS
     #SEQ_CHUNKS=[]
     #Put looping parameter here
     #for seq_chunk in SEQ_CHUNKS: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
@@ -299,9 +299,10 @@ if __name__=='__main__':
         scale_rotation=None #Set to scaling of rotation output if desired
         use_batchnorm=False #False uses LayerNorm
         rnn_flip=False #Whether we flip input sequence prior to passing to RNN and then unflip or not
+        use_6D_rotinput=True 
         model=Models.ProbeNet_RW(input_data_modalities=INPUT_DATA_MODALITIES,many_to_one=MANY_TO_ONE,width_mult=width_mult,
                                 bn_momentum=bn_momentum,pretrained_mnet=pretrained_mnet,post_cnn_do_p=post_cnn_do_p,rnn_hidden_size=rnn_hidden_size,
-                                rnn_layers=rnn_layers,rnn_bias=rnn_bias,scale_rotation=scale_rotation,use_batchnorm=use_batchnorm,rnn_flip=rnn_flip).to(device)
+                                rnn_layers=rnn_layers,rnn_bias=rnn_bias,scale_rotation=scale_rotation,use_batchnorm=use_batchnorm,rnn_flip=rnn_flip,use_6D_rotinput=use_6D_rotinput).to(device)
         
     elif model_type=='PROBENET_OLD':
         model_type='PROBENET'

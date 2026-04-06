@@ -792,6 +792,32 @@ def computeImageStats(closest_us_frames,final_us_frames,device,avgbatch=True):
     return ssim_values,corr_values,mse_values
 
 
+def quat_to_rot6d(q):
+    """
+    Convert unit quaternion to 6D rotation (Zhou et al. 2019).
+    q: (B, T, 4) in (w, x, y, z) convention
+    Returns: (B, T, 6)
+    """
+    q = F.normalize(q, p=2, dim=-1)
+    w, x, y, z = q[...,0], q[...,1], q[...,2], q[...,3]
+
+    # First column of rotation matrix
+    r1 = torch.stack([
+        1 - 2*(y**2 + z**2),
+            2*(x*y + w*z),
+            2*(x*z - w*y),
+    ], dim=-1)  # (B, T, 3)
+
+    # Second column of rotation matrix
+    r2 = torch.stack([
+            2*(x*y - w*z),
+        1 - 2*(x**2 + z**2),
+            2*(y*z + w*x),
+    ], dim=-1)  # (B, T, 3)
+
+    return torch.cat([r1, r2], dim=-1)  # (B, T, 6)
+
+
 
 
 
