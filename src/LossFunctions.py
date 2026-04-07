@@ -99,7 +99,7 @@ class AngleErrDistNormLoss(nn.Module):
 class ProbeNetLoss(nn.Module):
     #Loss function (includes auxiliary) L=-(1/||q_pred||)*q_pred*q_target + alpha*(1-||q_pred||^2)^2 - beta*sono_probs*diag(weight_vec)*log(aux_output)
     #Where ||.|| is the L2 norm
-    def __init__(self,alpha,beta,zeta,gamma,teacher_class_weights,verbose=False):
+    def __init__(self,alpha,beta,zeta,gamma,teacher_class_weights,verbose=False,many_to_one=True):
         super().__init__()
         self.alpha=alpha #Multiplies norm of rotational loss
         self.beta=beta #Multiplies auxiliary loss
@@ -107,6 +107,8 @@ class ProbeNetLoss(nn.Module):
         self.gamma=gamma #Multiplies translation loss
         self.teacher_class_weights=teacher_class_weights #Vector of weights multiplying prediction probabilities
         self.verbose=verbose
+        self.many_to_one=many_to_one
+
     
     def forward(self,pred,target,aux_output,teacher_output,pad_mask=None):
         '''
@@ -123,6 +125,26 @@ class ProbeNetLoss(nn.Module):
 
         T_pred=pred[:,:,4:] #(B,T,4) where T=1 for many-to-one
         T_target=target[:,:,4:] #(B,T,4) where T=1 for many-to-one
+
+        #Handle padding for many-to-many cases, we use linear weighting where later timesteps have more weight than earlier timesteps
+        if not self.many_to_one:
+            B,T,_=pred.shape
+            if pad_mask is not None and T>1:
+                mask=pad_mask.float()
+            else:
+                mask=torch.ones(B,T,device=pred.device)
+
+            if T>1:
+                cumsum=mask.cumsum(dim=1) #(B,T)
+                n_valid=mask.sum(dim=1,keepdim=True).clamp(min=1.0) #Number of valid (non-padded) timesteps for each sequence, clamp to avoid division by zero
+                weights_manytomany=(cumsum/n_valid)*mask #(B,T)
+            else:
+                weights_manytomany=mask
+
+            weight_sum_manytomany=weights_manytomany.sum().clamp(min=1.0)
+
+
+
 
         #teacher_output=torch.clamp(teacher_output,min=1.0e-8,max=1.0) #Clamps teacher output to ensure probabilities are within reasonable range
 
@@ -162,17 +184,26 @@ class ProbeNetLoss(nn.Module):
         #Remember that target has already been normalized, we enforce that pred has also been normalized above
         cos_sim=(q_pred_normalized*q_target_normalized).sum(dim=2) #Dot product along final dimenion => gives (B,T)
         cos_sim=torch.clamp(cos_sim,-1.0,1.0) #Ensures all values are between -1 and 1
-        sim_loss=self.zeta*(1.0-torch.abs(cos_sim)).mean() #maybe add absolute value about cos_sim
+        if self.many_to_one:
+            sim_loss=self.zeta*(1.0-torch.abs(cos_sim)).mean() #maybe add absolute value about cos_sim
+        else:
+            sim_loss=self.zeta*((1.0-torch.abs(cos_sim))*weights_manytomany).sum()/weight_sum_manytomany
 
         #Norm Loss (enforces normalized quaternion)
         q_pred_norm=torch.norm(q_pred,dim=2,p=2)
-        norm_loss=self.alpha*((1.0-q_pred_norm).pow(2)).mean() #q_pred_norm=q_pred_norm.mean() #Gets the mean norm of q_pred => gives (B,T)
-
+        if self.many_to_one:
+            norm_loss=self.alpha*((1.0-q_pred_norm).pow(2)).mean() #q_pred_norm=q_pred_norm.mean() #Gets the mean norm of q_pred => gives (B,T)
+        else:
+            norm_loss=self.alpha*((1.0-q_pred_norm).pow(2)*mask).sum()/mask.sum().clamp(min=1.0)
+        
         ###############Translation Loss#################
         trans_diff=T_pred-T_target #T_pred and T_target are already normalized
         trans_norm=torch.norm(trans_diff,dim=2,p=2).pow(2) #Size (B,T)
-        trans_norm=trans_norm.mean()
-        trans_loss=self.gamma*trans_norm
+        if self.many_to_one:
+            trans_norm=trans_norm.mean()
+            trans_loss=self.gamma*trans_norm
+        else:
+            trans_loss=self.gamma*(trans_norm*weights_manytomany).sum()/weight_sum_manytomany
 
         #Total loss
         if self.verbose:

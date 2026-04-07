@@ -72,10 +72,7 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
 
             #Gets the target at the end of the full sequence (not just the seq_slice)
             #Handle many-to-one or many-to-many
-            if many_to_one:
-                target=pose_tensor_full[:,-1:,:]
-            else:
-                target=pose_tensor_full #Preserve sequence dimenion, (B,T,7)
+            target=pose_tensor_full[:,-1:,:]
 
             #hidden_state = None  # Initialize hidden state for PROBENET
             #prev_slice = 0  # Initialize previous slice for PROBENET
@@ -134,9 +131,14 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
                     # non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
                     # plane_names=[plane_names[i] for i in non_nan_indices]
 
+                if many_to_one:
+                    pred_for_metrics=pred
+                else:
+                    pred_for_metrics=pred[:,-1:,:]
+
                 #Unormalize the translation
-                unormalized_translation_pred=test_loader.dataset.unormalizeTranslationOnGPU(pred[:,:,4:],plane_names,device=device) 
-                pred_new = torch.cat((pred[:,:,:4], unormalized_translation_pred), dim=2)
+                unormalized_translation_pred=test_loader.dataset.unormalizeTranslationOnGPU(pred_for_metrics[:,:,4:],plane_names,device=device) 
+                pred_new = torch.cat((pred_for_metrics[:,:,:4], unormalized_translation_pred), dim=2)
 
                 unormalized_translation_target=test_loader.dataset.unormalizeTranslationOnGPU(target[:,:,4:],plane_names,device=device)
                 target_new = torch.cat((target[:,:,:4], unormalized_translation_target), dim=2)

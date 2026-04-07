@@ -198,10 +198,7 @@ class ModelTrainer(nn.Module):
 
                 #Gets the target at the end of the full sequence (not just the seq_slice)
                 #Handle many-to-one or many-to-many
-                if self.many_to_one:
-                    target=pose_tensor_full[:,-1:,:]
-                else:
-                    target=pose_tensor_full #Preserve sequence dimenion, (B,T,7)
+                target=pose_tensor_full[:,-1:,:] #Always use target as end of pose tensor even when doing many_to_many
 
 
                 #Initialize hidden stat for sequence
@@ -218,6 +215,7 @@ class ModelTrainer(nn.Module):
                         teacher_output_full=self.getSononetSPPredictions(us_seq_full)
 
                 for seq_slice in tqdm(seq_slices,desc="Train Slice",leave=False,mininterval=1.0):
+                    chunk_len=seq_slice-prev_slice
 
                     # Slice the sequence from prev_slice to current slice
                     us_seq = us_seq_full[:, prev_slice:seq_slice, :, :, :]
@@ -245,12 +243,12 @@ class ModelTrainer(nn.Module):
                     if self.model_type=='ALIGN':
                         hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
                         memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
-                        pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,seq_slice-prev_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                        pred,_,_,_=self.model(us_seq,signal_seq,hidden,memory,chunk_len,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                         loss=self.loss_fun(pred,target)
                     elif self.model_type=='ALIGN_AUX':
                         hidden=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
                         memory=torch.zeros(self.model.lstm_layers,us_seq.shape[0],self.model.lstm_hiddensize,device=self.device)
-                        pred,_,_,img_features=self.model(us_seq,signal_seq,hidden,memory,seq_slice-prev_slice,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
+                        pred,_,_,img_features=self.model(us_seq,signal_seq,hidden,memory,chunk_len,pad_mask) #pred is (B,1,pose_dim), where 1 is last element in sequence => !!!!!!!!!As long as model is set to many-to-one
                         
                         #######Gets the teacher output for auxiliary loss
                         teacher_output=teacher_output_full[:, prev_slice:seq_slice, :]
@@ -259,7 +257,7 @@ class ModelTrainer(nn.Module):
                     elif self.model_type=='PROBENET':
                         #print('Entered Model Evaluation')
                         #pose_seq=signal_seq[:,:,:7]
-                        pred,aux_output,hidden_state=self.model(us_seq,signal_seq,seq_slice-prev_slice,pad_mask,hidden_in=hidden_state) #Output is the predicted sequence and the auxiliary output                        
+                        pred,aux_output,hidden_state=self.model(us_seq,signal_seq,chunk_len,pad_mask,hidden_in=hidden_state) #Output is the predicted sequence and the auxiliary output                        
 
                         #pred=pred_seq[:,-1:,:]
 
@@ -283,8 +281,14 @@ class ModelTrainer(nn.Module):
                         #plane_names=[plane_names[i] for i in non_nan_indices]
 
                         #######Gets the teacher output for auxiliary loss
+                        #Handle many_to_many case
+                        if self.many_to_one:
+                            target_for_loss=target
+                        else:
+                            target_for_loss=target.expand(-1,chunk_len,-1).contiguous()
+
                         teacher_output=teacher_output_full[:, prev_slice:seq_slice, :]
-                        loss=self.loss_fun(pred,target,aux_output,teacher_output,pad_mask)
+                        loss=self.loss_fun(pred,target_for_loss,aux_output,teacher_output,pad_mask)
 
                     #Backprop
                     if torch.isnan(loss):
@@ -342,11 +346,16 @@ class ModelTrainer(nn.Module):
 
                     #########Log training loss per epoch per sequence slice and calculate training accuracy
                     #utils.logMetric(self.training_logger,'loss',seq_slice,loss.item())
+
+                    if self.many_to_one:
+                        pred_for_metrics=pred
+                    else:
+                        pred_for_metrics=pred[:,-1:,:] #For many to many we still want to compute accuracy on the final element in the sequence
                     
                     
                     #Unormalize the translation
-                    unormalized_translation_pred=self.train_loader.dataset.unormalizeTranslationOnGPU(pred[:,:,4:],plane_names,device=self.device)
-                    pred_new = torch.cat((pred[:,:,:4], unormalized_translation_pred), dim=2)
+                    unormalized_translation_pred=self.train_loader.dataset.unormalizeTranslationOnGPU(pred_for_metrics[:,:,4:],plane_names,device=self.device)
+                    pred_new = torch.cat((pred_for_metrics[:,:,:4], unormalized_translation_pred), dim=2)
 
                     unormalized_translation_target=self.train_loader.dataset.unormalizeTranslationOnGPU(target[:,:,4:],plane_names,device=self.device)
                     target_new = torch.cat((target[:,:,:4], unormalized_translation_target), dim=2)
@@ -429,10 +438,7 @@ class ModelTrainer(nn.Module):
 
                     #Gets the target at the end of the full sequence (not just the seq_slice)
                     #Handle many-to-one or many-to-many
-                    if self.many_to_one:
-                        target=pose_tensor_full[:,-1:,:]
-                    else:
-                        target=pose_tensor_full #Preserve sequence dimenion, (B,T,7)
+                    target=pose_tensor_full[:,-1:,:]
 
                     hidden_state=None
                     #prev_slice=0
@@ -508,9 +514,14 @@ class ModelTrainer(nn.Module):
                             # non_nan_indices=non_nan_mask.nonzero(as_tuple=True)[0].cpu().tolist() #Get a list of indices where mask is true
                             # plane_names=[plane_names[i] for i in non_nan_indices]
 
+                            if self.many_to_one:
+                                target_for_loss=target
+                            else:
+                                target_for_loss=target.expand(-1,seq_slice,-1).contiguous()
+                            
                             teacher_output=teacher_output_full_valid[:, 0:seq_slice, :]
 
-                            loss=self.loss_fun(pred,target,aux_output,teacher_output,pad_mask)
+                            loss=self.loss_fun(pred,target_for_loss,aux_output,teacher_output,pad_mask)
 
                         if torch.isnan(loss):
                             # if self.model_type=='PROBENET':
@@ -521,11 +532,16 @@ class ModelTrainer(nn.Module):
                         #Log validation loss per epoch per sequence slice and calculate training accuracy
                         #utils.logMetric(self.valid_logger,'loss',seq_slice,loss.item()) 
 
+                        if self.many_to_one:
+                            pred_for_metrics=pred
+                        else:
+                            pred_for_metrics=pred[:,-1:,:]
+
                         valid_loss_epoch.append(loss.item()) #Collects losses just for this epoch
 
                         #Unormalize the translation
-                        unormalized_translation_pred=self.valid_loader.dataset.unormalizeTranslationOnGPU(pred[:,:,4:],plane_names,device=self.device) 
-                        pred_new = torch.cat((pred[:,:,:4], unormalized_translation_pred), dim=2)
+                        unormalized_translation_pred=self.valid_loader.dataset.unormalizeTranslationOnGPU(pred_for_metrics[:,:,4:],plane_names,device=self.device) 
+                        pred_new = torch.cat((pred_for_metrics[:,:,:4], unormalized_translation_pred), dim=2)
 
                         unormalized_translation_target=self.valid_loader.dataset.unormalizeTranslationOnGPU(target[:,:,4:],plane_names,device=self.device)
                         target_new = torch.cat((target[:,:,:4], unormalized_translation_target), dim=2)

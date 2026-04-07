@@ -92,15 +92,15 @@ if __name__=='__main__':
     seq_chunk=int(3.0*RESAMPLING_FREQ) #We pass different length chunks of a sequence and get model to predict final pose based on that
 
     ####Checkpoint Save/Load Names####
-    base_model_name_save='model_PROBENET_Apr5' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
-    base_model_name_load='model_PROBENET_Apr5'
+    base_model_name_save='model_PROBENET_Apr6' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
+    base_model_name_load='model_PROBENET_Apr6'
 
     ####Data Loader Parameters####
     n_epochs=100
     batch_size=2
 
     ####Model Parameters#### 
-    #(More model parameters are in model section)
+    #(More model parameters are in model secti on)
 
     model_type='PROBENET' #(set to PROBENET_OLD for old probnet version)
     INPUT_DATA_MODALITIES={
@@ -110,7 +110,7 @@ if __name__=='__main__':
         'is_gyro':False,
         'is_accel':False
     }   #Which input signals are passed to the model
-    MANY_TO_ONE=True #If True, model predicts the final pose in a sequence
+    MANY_TO_ONE=False #If True, model predicts the final pose in a sequence
 
     ####Learning Rate####
     learning_rate=1e-3
@@ -149,7 +149,7 @@ if __name__=='__main__':
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWDebugging15' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWDebugging16' #Name of parameter we are looping, 1) CHANGE THIS
     #SEQ_CHUNKS=[]
     #Put looping parameter here
     #for seq_chunk in SEQ_CHUNKS: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
@@ -299,7 +299,7 @@ if __name__=='__main__':
         scale_rotation=None #Set to scaling of rotation output if desired
         use_batchnorm=False #False uses LayerNorm
         rnn_flip=False #Whether we flip input sequence prior to passing to RNN and then unflip or not
-        use_6D_rotinput=True 
+        use_6D_rotinput=False #Whether to use 6D rotation representation as input to RNN instead of quaternion 
         model=Models.ProbeNet_RW(input_data_modalities=INPUT_DATA_MODALITIES,many_to_one=MANY_TO_ONE,width_mult=width_mult,
                                 bn_momentum=bn_momentum,pretrained_mnet=pretrained_mnet,post_cnn_do_p=post_cnn_do_p,rnn_hidden_size=rnn_hidden_size,
                                 rnn_layers=rnn_layers,rnn_bias=rnn_bias,scale_rotation=scale_rotation,use_batchnorm=use_batchnorm,rnn_flip=rnn_flip,use_6D_rotinput=use_6D_rotinput).to(device)
@@ -395,7 +395,7 @@ if __name__=='__main__':
         teacher_class_weights = teacher_class_weights.unsqueeze(0).unsqueeze(0)
         auxiliary_weights=teacher_class_weights #Vector of weights multiplying prediction probabilities
         auxiliary_weights.to(device)
-        loss_fun=LossFunctions.ProbeNetLoss(alpha,beta,zeta,gamma,auxiliary_weights,verbose=False)
+        loss_fun=LossFunctions.ProbeNetLoss(alpha,beta,zeta,gamma,auxiliary_weights,verbose=False,many_to_one=MANY_TO_ONE)
 
     
     ###########################Model Training###########################
@@ -416,14 +416,14 @@ if __name__=='__main__':
     #             optimizer, T_max=n_epochs, eta_min=1e-8)
 
     #Initializes the model trainer class for later training
-    train_obj=ModelTrainer(model,loss_fun,train_loader,valid_loader,
-                        optimizer,n_epochs,device,
-                        train_data.fixed_seq_length[PLANE_NAME],seq_chunk,input_data_modalities=INPUT_DATA_MODALITIES,verbose=LOG_MEMORY_USAGE,
-                        checkpoint_savedir='models//',model_name_save=model_name_save,model_name_load=model_name_load,start_from_checkpoint=False,
-                        model_type=model_type,many_to_one=MANY_TO_ONE,LR_scheduler=LR_scheduler) #Use HC sequence length in model trainer for now
+    # train_obj=ModelTrainer(model,loss_fun,train_loader,valid_loader,
+    #                     optimizer,n_epochs,device,
+    #                     train_data.fixed_seq_length[PLANE_NAME],seq_chunk,input_data_modalities=INPUT_DATA_MODALITIES,verbose=LOG_MEMORY_USAGE,
+    #                     checkpoint_savedir='models//',model_name_save=model_name_save,model_name_load=model_name_load,start_from_checkpoint=False,
+    #                     model_type=model_type,many_to_one=MANY_TO_ONE,LR_scheduler=LR_scheduler) #Use HC sequence length in model trainer for now
 
-    #Run Training
-    train_obj.trainWithSeqSlices()
+    # #Run Training
+    # train_obj.trainWithSeqSlices()
 
     ############################Plotting Results############################
     with open('logs\\'+str(model_name_save)+'\\train_logger.json') as f:
