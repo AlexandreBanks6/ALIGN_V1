@@ -80,9 +80,9 @@ if __name__=='__main__':
 
     ####Data Parameters####
     PHANTOM_DATA_ROOT='..\\..\\..\\Data\\ALIGN_PhantomData\\'
-    #validation_split=0.85
-    validation_split=0.2 #15% of data is used for validation
-    test_split=0.2 #15% of data is used for testing
+    validation_split=0.85
+    #validation_split=0.2 #15% of data is used for validation
+    #test_split=0.2 #15% of data is used for testing
     US_FRAMESIZE=(156,156)
     PLANE_NAME='HC' #This is worst performing SP
     FIXED_SEQUENCE_LENGTH={'AC':10.0,'FL':16.0,'HC':18.0,'TCD':16.0} #in seconds (average total seq length is 18.0 seconds)
@@ -92,8 +92,8 @@ if __name__=='__main__':
     seq_chunk=int(3.0*RESAMPLING_FREQ) #We pass different length chunks of a sequence and get model to predict final pose based on that
 
     ####Checkpoint Save/Load Names####
-    base_model_name_save='model_PROBENET_Apr6' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
-    base_model_name_load='model_PROBENET_Apr6'
+    base_model_name_save='model_PROBENET_Apr7' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
+    base_model_name_load='model_PROBENET_Apr7'
 
     ####Data Loader Parameters####
     n_epochs=100
@@ -123,33 +123,33 @@ if __name__=='__main__':
     np.random.seed(random_seed)
     
 
-    # trainval_scans=[x for x in range(15,90)] #if x not in [37,39]] #ignores certain scans (39 because it seemed to cause problems for ProbeNet memory)
-    # test_scans=[x for x in range(90,101)]
+    trainval_scans=[x for x in range(15,90)] #if x not in [37,39]] #ignores certain scans (39 because it seemed to cause problems for ProbeNet memory)
+    test_scans=[x for x in range(90,101)]
 
 
-    # valid_size=int(len(trainval_scans)*(1-validation_split)) #Number of scans that will be used in validation
-    # valid_scans=random.sample(trainval_scans,valid_size)
-    # train_scans=[x for x in trainval_scans if x not in valid_scans]
+    valid_size=int(len(trainval_scans)*(1-validation_split)) #Number of scans that will be used in validation
+    valid_scans=random.sample(trainval_scans,valid_size)
+    train_scans=[x for x in trainval_scans if x not in valid_scans]
 
 
-    all_scans=[x for x in range(15,101)]
+    # all_scans=[x for x in range(15,101)]
 
-    #Computing dataset sizes (random distribution)
-    train_size=int(len(all_scans)*(1-validation_split-test_split)) #Number of scans that will be used in training
-    valid_size=int(len(all_scans)*validation_split) #Number of scans that will be used in validation
-    test_size=int(len(all_scans)*test_split) #Number of scans that will be used in testing
+    # #Computing dataset sizes (random distribution)
+    # train_size=int(len(all_scans)*(1-validation_split-test_split)) #Number of scans that will be used in training
+    # valid_size=int(len(all_scans)*validation_split) #Number of scans that will be used in validation
+    # test_size=int(len(all_scans)*test_split) #Number of scans that will be used in testing
     
-    #Extracting numbers corresponding to scans for each train/valid/test set
-    train_scans=random.sample(all_scans,train_size)
+    # #Extracting numbers corresponding to scans for each train/valid/test set
+    # train_scans=random.sample(all_scans,train_size)
 
-    remaining_scans=[x for x in all_scans if x not in train_scans]
-    valid_scans=random.sample(remaining_scans,valid_size)
-    test_scans=[x for x in remaining_scans if x not in valid_scans]   
+    # remaining_scans=[x for x in all_scans if x not in train_scans]
+    # valid_scans=random.sample(remaining_scans,valid_size)
+    # test_scans=[x for x in remaining_scans if x not in valid_scans]   
 
     
 
     ################Parameter Loop###############
-    looping_parameter_name='NEWDebugging17' #Name of parameter we are looping, 1) CHANGE THIS
+    looping_parameter_name='NEWDebugging18' #Name of parameter we are looping, 1) CHANGE THIS
     #SEQ_CHUNKS=[]
     #Put looping parameter here
     #for seq_chunk in SEQ_CHUNKS: #Change the parameter we are looping on and looping values here, 2) CHANGE THIS
@@ -382,9 +382,9 @@ if __name__=='__main__':
         loss_fun=LossFunctions.AngleErrDistNormLoss(alpha,beta,gamma,delta,auxiliary_weights,theta,is_aux_loss=True,verbose=False)
     elif model_type=='PROBENET':
         alpha=0.001 #Multiplies norm of rotational loss
-        beta=0.2 #Multiplies auxiliary loss
-        zeta=3 #Multiplies similarity part of rotational loss
-        gamma=1 #Multiplies translation loss
+        beta=5 #Multiplies auxiliary loss
+        zeta=100 #Multiplies similarity part of rotational loss
+        gamma=517 #Multiplies translation loss
         avg_teacher_probs = torch.tensor(
                     [0.0187, 0.0416, 0.0231, 0.6704, 0.0243, 0.0205, 0.0227, 0.0097,
                     0.0230, 0.0233, 0.0431, 0.0134, 0.0119, 0.0543],
