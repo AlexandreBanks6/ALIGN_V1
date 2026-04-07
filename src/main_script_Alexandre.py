@@ -382,9 +382,9 @@ if __name__=='__main__':
         loss_fun=LossFunctions.AngleErrDistNormLoss(alpha,beta,gamma,delta,auxiliary_weights,theta,is_aux_loss=True,verbose=False)
     elif model_type=='PROBENET':
         alpha=0.001 #Multiplies norm of rotational loss
-        beta=5 #Multiplies auxiliary loss
-        zeta=100 #Multiplies similarity part of rotational loss
-        gamma=517 #Multiplies translation loss
+        beta=0.2 #Multiplies auxiliary loss
+        zeta=1 #Multiplies similarity part of rotational loss
+        gamma=3 #Multiplies translation loss
         avg_teacher_probs = torch.tensor(
                     [0.0187, 0.0416, 0.0231, 0.6704, 0.0243, 0.0205, 0.0227, 0.0097,
                     0.0230, 0.0233, 0.0431, 0.0134, 0.0119, 0.0543],
