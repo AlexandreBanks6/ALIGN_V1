@@ -122,15 +122,15 @@ if __name__=='__main__':
 
     y = 1 # toggle 1 or 0
     ## Breech vs Vertex fetal positions in the code below. ##
-    if y = 1:
+    if y == 1:
         breech_phantoms_trainval = [x for x in ()] # in the brackets, add all the phantom numbers corresponding to BREECH and separate with commas
-        breech_phantoms_test = [x for x in ()]
+        breech_phantoms_test = [x for x in ()] #can also do = [num, num, num] as opposed ot the x for x in... same for above and below elif statement.
 
         valid_size = int(len(breech_phantoms_trainval)*(1-validation_split))
         valid_scans = random.sample(breech_phantoms_trainval,valid_size)
         train_scans = [x for x in breech_phantoms_trainval if x not in valid_scans]
 
-    elif y = 0   
+    elif y == 0   
         vertex_phantoms_trainval = [x for x in ()] # in the brackets, add all the phantom numbers corresponding to BREECH and separate with commas
         vertex_phantoms_test = [x for x in ()]
 
