@@ -139,14 +139,14 @@ if __name__=='__main__':
         train_scans = [x for x in vertex_phantoms_trainval if x not in valid_scans]
 
 
+### uncomment lines below if we want to resort to all data (no breech vs vertex comparison)
+    #trainval_scans=[x for x in range(15,90)] #if x not in [37,39]] #ignores certain scans (39 because it seemed to cause problems for ProbeNet memory)
+    #test_scans=[x for x in range(90,101)]
 
-    trainval_scans=[x for x in range(15,90)] #if x not in [37,39]] #ignores certain scans (39 because it seemed to cause problems for ProbeNet memory)
-    test_scans=[x for x in range(90,101)]
 
-
-    valid_size=int(len(trainval_scans)*(1-validation_split)) #Number of scans that will be used in validation
-    valid_scans=random.sample(trainval_scans,valid_size)
-    train_scans=[x for x in trainval_scans if x not in valid_scans]
+    #valid_size=int(len(trainval_scans)*(1-validation_split)) #Number of scans that will be used in validation
+    #valid_scans=random.sample(trainval_scans,valid_size)
+    #train_scans=[x for x in trainval_scans if x not in valid_scans]
 
     
 
