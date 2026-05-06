@@ -10,7 +10,7 @@ import cv2
 from scipy.spatial.transform import Rotation as R
 
 NUM_PARTICIPANTS=21
-DATA_ROOT='F:\\ALIGN_PhantomData\\DataRepeatabilityStudy\\'
+DATA_ROOT='..\\..\\..\\Data\\ALIGN_PhantomData\\DataRepeatabilityStudy\\'
 
 
 if __name__=='__main__':
