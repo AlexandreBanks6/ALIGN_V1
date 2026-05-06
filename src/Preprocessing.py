@@ -88,6 +88,9 @@ if __name__=='__main__':
 
                     pose_list=[] #Nx7 list, where each row is the quaternion,translation
                     quat_prev=None
+
+                    pose_list_momTappendage=[]
+                    quat_prev_momTappendage=None
                     for j in range(start_idx,end_idx): #Loops for every sample in the sequence (in US frame sample space)
                         #print(j)
                         ########Process Pose########
@@ -99,6 +102,8 @@ if __name__=='__main__':
                             row_new.append(float(val))
                         
                         #Get the pose, apply transforms, convert rotation to quaternion
+
+                        ############# mom_T_probe ###############
                         cam_T_probeappendage=utils.convertRowToHomo(row_new)
                         cam_T_probetip=utils.EnforceOrthogonalityNumpy_FullTransform(cam_T_probeappendage)@utils.appendage_T_probetip
                         mom_T_probe=utils.invHomogeneousNumpy(ellipsoid_registration_class.cam_T_mom)@cam_T_probetip
@@ -115,6 +120,28 @@ if __name__=='__main__':
                         #Quaternions are unit-norm quaternion with scalar first
                         quat=quat.tolist()
                         pose_list.append(quat+translation) #pose order is quat,translation
+
+                        ######### mom_T_appendage #########
+                        mom_T_appendage=utils.invHomogeneousNumpy(ellipsoid_registration_class.cam_T_mom)@utils.EnforceOrthogonalityNumpy_FullTransform(cam_T_probeappendage)
+
+                        translation=mom_T_appendage[:3,3].tolist() #Gets translation component
+                        quat=utils.safeRotationToQuat(mom_T_appendage[:3,:3],scalar_first=True)
+
+                        if j>start_idx:
+                            #Prevent sign flipping between quaternions
+                            if np.dot(quat_prev_momTappendage,quat)<0: #If the quaternion vectors point in opposite directions
+                                quat=-quat
+                        quat_prev_momTappendage=quat
+
+                        #Quaternions are unit-norm quaternion with scalar first
+                        quat=quat.tolist()
+                        pose_list_momTappendage.append(quat+translation) #pose order is quat,translation
+
+
+                        ######### probe,i_T_probe,t #########
+
+                        ######### appendage,i_T_appendage,t #########
+
 
                         #########Process US Frames########
                         success,us_frame=data_loader_object.us_stream.read()
