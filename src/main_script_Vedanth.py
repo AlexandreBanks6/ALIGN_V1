@@ -119,15 +119,34 @@ if __name__=='__main__':
     torch.cuda.manual_seed_all(random_seed)
     random.seed(random_seed)
     np.random.seed(random_seed)
-    
 
-    trainval_scans=[x for x in range(15,90)] #if x not in [37,39]] #ignores certain scans (39 because it seemed to cause problems for ProbeNet memory)
-    test_scans=[x for x in range(90,101)]
+    y = 1 # toggle 1 or 0
+    ## Breech vs Vertex fetal positions in the code below. ##
+    if y == 1:
+        breech_phantoms_trainval = [x for x in ()] # in the brackets, add all the phantom numbers corresponding to BREECH and separate with commas
+        breech_phantoms_test = [x for x in ()] #can also do = [num, num, num] as opposed ot the x for x in... same for above and below elif statement.
+
+        valid_size = int(len(breech_phantoms_trainval)*(1-validation_split))
+        valid_scans = random.sample(breech_phantoms_trainval,valid_size)
+        train_scans = [x for x in breech_phantoms_trainval if x not in valid_scans]
+
+    elif y == 0   
+        vertex_phantoms_trainval = [x for x in ()] # in the brackets, add all the phantom numbers corresponding to BREECH and separate with commas
+        vertex_phantoms_test = [x for x in ()]
+
+        valid_size = int(len(vertex_phantoms_trainval)*(1-validation_split))
+        valid_scans = random.sample(vertex_phantoms_trainval,valid_size)
+        train_scans = [x for x in vertex_phantoms_trainval if x not in valid_scans]
 
 
-    valid_size=int(len(trainval_scans)*(1-validation_split)) #Number of scans that will be used in validation
-    valid_scans=random.sample(trainval_scans,valid_size)
-    train_scans=[x for x in trainval_scans if x not in valid_scans]
+### uncomment lines below if we want to resort to all data (no breech vs vertex comparison)
+    #trainval_scans=[x for x in range(15,90)] #if x not in [37,39]] #ignores certain scans (39 because it seemed to cause problems for ProbeNet memory)
+    #test_scans=[x for x in range(90,101)]
+
+
+    #valid_size=int(len(trainval_scans)*(1-validation_split)) #Number of scans that will be used in validation
+    #valid_scans=random.sample(trainval_scans,valid_size)
+    #train_scans=[x for x in trainval_scans if x not in valid_scans]
 
     
 
