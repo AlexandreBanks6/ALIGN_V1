@@ -20,7 +20,7 @@ from scipy.signal import butter,filtfilt,bessel
 
 class ALIGNDataset(Dataset):
     def __init__(self,data_root,participants_num,fixed_seq_length={'AC':None,'FL':None,'HC':None,'TCD':None},
-                 standard_planes=['AC','FL','HC','TCD'],us_framesize=(256,256),
+                 standard_planes=['AC','FL','HC','TCD'],us_framesize=(256,256),pose_type='MOM_T_PROBE',
                  is_interpnans=False,interp_method='linear',
                  is_reject=False,rejectseq_perc={'pose':0.14,'force':0.12,'imu':0.25},end_seq_reject_perc=0.05,
                  is_normalize={'translation':False,'force':False,'gyro':False,'accel':False,'us':False},
@@ -43,6 +43,7 @@ class ALIGNDataset(Dataset):
 
         standard_planes (list): which standard planes we are using. HC and BPD typically annotated at same time. So only really need to include HC
         us_framesize (tuple): we resize ultrasound frames to these dimensions
+        pose_type (string): Which pose are we estimating (options include: MOM_T_PROBE, MOM_T_APPENDAGE, PROBEINIT_T_PROBECURR, APPENDAGEINIT_T_APPENDAGECURR)
         is_interpnans (bool): Whether we interpolate nan entries (we interpolate to give intermediate values) (true), or we replace nan's with zeros and mask
         interp_method (string): Type of interpolation of nan values
         is_reject (bool): Whether we reject sequences where there is a series of nan's (in the pose) that is longer than 'rejectseq_perc' long of the total sequence.
@@ -93,6 +94,7 @@ class ALIGNDataset(Dataset):
         self.standard_planes=standard_planes
         self.is_normalized=is_normalize
         self.us_framesize=us_framesize
+        self.pose_type=pose_type
         self.is_interpnans=is_interpnans
         self.interp_method=interp_method
         self.is_reject=is_reject
@@ -184,16 +186,35 @@ class ALIGNDataset(Dataset):
 
             #######Extract Important Data######
 
-            #Get Pose                
-            pose_array=csv_data.iloc[:,5:12].to_numpy()
-            pose_array=pose_array.astype(dtype='float32')
+            #Get Pose
+            if self.pose_type=='MOM_T_PROBE':               
+                pose_array=csv_data.iloc[:,5:12].to_numpy()
+                pose_array=pose_array.astype(dtype='float32')
+
+            elif self.pose_type=='MOM_T_APPENDAGE':               
+                pose_array=csv_data.iloc[:,13:20].to_numpy()
+                pose_array=pose_array.astype(dtype='float32')
+            
+            elif self.pose_type=='PROBEINIT_T_PROBECURR':               
+                pose_array=csv_data.iloc[:,21:28].to_numpy()
+                pose_array=pose_array.astype(dtype='float32')
+
+            elif self.pose_type=='APPENDAGEINIT_T_APPENDAGECURR':               
+                pose_array=csv_data.iloc[:,29:36].to_numpy()
+                pose_array=pose_array.astype(dtype='float32')
+            
+            else:
+                #Use MOM_T_PROBE as default
+                pose_array=csv_data.iloc[:,5:12].to_numpy()
+                pose_array=pose_array.astype(dtype='float32')            
+            
 
             #Get Force                  
-            force_array=csv_data.iloc[:,13:16].to_numpy()
+            force_array=csv_data.iloc[:,37:40].to_numpy()
             force_array=force_array.astype(dtype='float32')
 
             #Get IMU
-            imu_array=csv_data.iloc[:,17:23].to_numpy()     
+            imu_array=csv_data.iloc[:,41:47].to_numpy()     
             imu_array=imu_array.astype(dtype='float32')
 
             #us frame numbers

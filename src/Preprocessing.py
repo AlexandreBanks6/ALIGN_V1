@@ -29,7 +29,11 @@ import csv
 #Used for optical character recognition
 
 PREPROCESSED_CSV_HEADER="System Time,Run Time (seconds),Depth Frame #,US Frame #,\
-MOM_T_PROBE:,qw,qx,qy,qz,Tx,Ty,Tz,FORCE:,fx,fy,fz,IMU:,g0,g1,g2,a0,a1,a2"
+MOM_T_PROBE:,qw,qx,qy,qz,Tx,Ty,Tz,\
+MOM_T_APPENDAGE:,qw,qx,qy,qz,Tx,Ty,Tz,\
+PROBEINIT_T_PROBECURR:,qw,qx,qy,qz,Tx,Ty,Tz,\
+APPENDAGEINIT_T_APPENDAGECURR:,qw,qx,qy,qz,Tx,Ty,Tz,\
+FORCE:,fx,fy,fz,IMU:,g0,g1,g2,a0,a1,a2"
 
 DATA_ROOT='E:\\ALIGN_PhantomData\\'
 
@@ -91,6 +95,31 @@ if __name__=='__main__':
 
                     pose_list_momTappendage=[]
                     quat_prev_momTappendage=None
+
+                    pose_list_probeinit_T_probecurr=[]
+                    quat_prev_probeinit_T_probecurr=None
+
+                    pose_list_appendageinit_T_appendagecurr=[]
+                    quat_prev_appendageinit_T_appendagecurr=None
+                    
+                    
+                    ######Extract initial poses to compute the relative poses#######  
+
+                    csv_idx_init=np.where(data_loader_object.us_frame_numbers==start_idx)[0][0]
+                    row_init=data_loader_object.csv_data.iloc[csv_idx_init].tolist()
+                    row_init=row_init[6:18]
+                    row_init_new=[]
+                    for val in row_init:
+                        row_init_new.append(float(val))
+                    #Compute mom_T_probeinit
+                    cam_T_probeappendage=utils.convertRowToHomo(row_init_new)
+                    cam_T_probetip=utils.EnforceOrthogonalityNumpy_FullTransform(cam_T_probeappendage)@utils.appendage_T_probetip
+                    mom_T_probeinit=utils.invHomogeneousNumpy(ellipsoid_registration_class.cam_T_mom)@cam_T_probetip #Initial mom_T_probe
+
+                    #Compute mom_T_appendageinit
+                    mom_T_appendageinit=utils.invHomogeneousNumpy(ellipsoid_registration_class.cam_T_mom)@utils.EnforceOrthogonalityNumpy_FullTransform(cam_T_probeappendage)
+                    
+
                     for j in range(start_idx,end_idx): #Loops for every sample in the sequence (in US frame sample space)
                         #print(j)
                         ########Process Pose########
@@ -108,8 +137,9 @@ if __name__=='__main__':
                         cam_T_probetip=utils.EnforceOrthogonalityNumpy_FullTransform(cam_T_probeappendage)@utils.appendage_T_probetip
                         mom_T_probe=utils.invHomogeneousNumpy(ellipsoid_registration_class.cam_T_mom)@cam_T_probetip
 
-                        translation=mom_T_probe[:3,3].tolist() #Gets translation component
-                        quat=utils.safeRotationToQuat(mom_T_probe[:3,:3],scalar_first=True)
+
+                        translation=mom_T_probe[:3,3].copy().tolist() #Gets translation component
+                        quat=utils.safeRotationToQuat(mom_T_probe[:3,:3].copy(),scalar_first=True)
 
                         if j>start_idx:
                             #Prevent sign flipping between quaternions
@@ -124,8 +154,8 @@ if __name__=='__main__':
                         ######### mom_T_appendage #########
                         mom_T_appendage=utils.invHomogeneousNumpy(ellipsoid_registration_class.cam_T_mom)@utils.EnforceOrthogonalityNumpy_FullTransform(cam_T_probeappendage)
 
-                        translation=mom_T_appendage[:3,3].tolist() #Gets translation component
-                        quat=utils.safeRotationToQuat(mom_T_appendage[:3,:3],scalar_first=True)
+                        translation=mom_T_appendage[:3,3].copy().tolist() #Gets translation component
+                        quat=utils.safeRotationToQuat(mom_T_appendage[:3,:3].copy(),scalar_first=True)
 
                         if j>start_idx:
                             #Prevent sign flipping between quaternions
@@ -138,11 +168,40 @@ if __name__=='__main__':
                         pose_list_momTappendage.append(quat+translation) #pose order is quat,translation
 
 
-                        ######### probe,i_T_probe,t #########
+                        ######### probe,i_T_probe,t (relative pose of probe tip) #########
+                        probeinit_T_probecurr=utils.invHomogeneousNumpy(mom_T_probeinit)@mom_T_probe
+                        translation=probeinit_T_probecurr[:3,3].copy().tolist() #Gets translation component
+                        quat=utils.safeRotationToQuat(probeinit_T_probecurr[:3,:3].copy(),scalar_first=True)
+
+                        if j>start_idx:
+                            #Prevent sign flipping between quaternions
+                            if np.dot(quat_prev_probeinit_T_probecurr,quat)<0: #If the quaternion vectors point in opposite directions
+                                quat=-quat
+                        quat_prev_probeinit_T_probecurr=quat
+
+                        #Quaternions are unit-norm quaternion with scalar first
+                        quat=quat.tolist()
+                        pose_list_probeinit_T_probecurr.append(quat+translation) #pose order is quat,translation
+
 
                         ######### appendage,i_T_appendage,t #########
+                        appendageinit_T_appendagecurr=utils.invHomogeneousNumpy(mom_T_appendageinit)@mom_T_appendage
+
+                        translation=appendageinit_T_appendagecurr[:3,3].copy().tolist() #Gets translation component
+                        quat=utils.safeRotationToQuat(appendageinit_T_appendagecurr[:3,:3].copy(),scalar_first=True)
+
+                        if j>start_idx:
+                            #Prevent sign flipping between quaternions
+                            if np.dot(quat_prev_appendageinit_T_appendagecurr,quat)<0: #If the quaternion vectors point in opposite directions
+                                quat=-quat
+                        quat_prev_appendageinit_T_appendagecurr=quat
+
+                        #Quaternions are unit-norm quaternion with scalar first
+                        quat=quat.tolist()
+                        pose_list_appendageinit_T_appendagecurr.append(quat+translation) #pose order is quat,translation
 
 
+                        ##To Do: Clean up above repeated blocks with a function
                         #########Process US Frames########
                         success,us_frame=data_loader_object.us_stream.read()
 
@@ -170,6 +229,9 @@ if __name__=='__main__':
                     
 
                     pose_array=np.array(pose_list,dtype='float32')
+                    pose_array_momTappendage=np.array(pose_list_momTappendage,dtype='float32')
+                    pose_array_probeinit_T_probecurr=np.array(pose_list_probeinit_T_probecurr,dtype='float32')
+                    pose_array_appendageinit_T_appendagecurr=np.array(pose_list_appendageinit_T_appendagecurr,dtype='float32')
                     
                     #Gets start/end indexes (in US index space) in csv space
                     start_idx_csv=np.where(data_loader_object.us_frame_numbers==start_idx)[0][0]
@@ -197,7 +259,9 @@ if __name__=='__main__':
 
                     #Combine arrays that are written to the .csv                   
                     empty_col=np.full((time_array.shape[0],1),'')
-                    combined_array=np.hstack((time_array,empty_col,pose_array,empty_col,force_array,empty_col,imu_array))
+                    combined_array=np.hstack((time_array,empty_col,pose_array,empty_col,pose_array_momTappendage,empty_col,\
+                                              pose_array_probeinit_T_probecurr,empty_col,pose_array_appendageinit_T_appendagecurr,empty_col,\
+                                                force_array,empty_col,imu_array))
 
                     #Update the array holding all the data that will be stored to new csv
                     if len(newcsv_data)==0:

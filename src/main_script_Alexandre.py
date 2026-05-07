@@ -86,6 +86,7 @@ if __name__=='__main__':
     US_FRAMESIZE=(156,156)
     PLANE_NAME='HC' #This is worst performing SP
     FIXED_SEQUENCE_LENGTH={'AC':10.0,'FL':16.0,'HC':18.0,'TCD':16.0} #in seconds (average total seq length is 18.0 seconds)
+    POSE_TYPE='MOM_T_PROBE' #Options include: MOM_T_PROBE, MOM_T_APPENDAGE, PROBEINIT_T_PROBECURR, APPENDAGEINIT_T_APPENDAGECURR
     FILTER_CUTOFF_FREQ=3.0 #Cutoff frequency for low-pass filter applied to signals after resampling (samping should be 2x this value)
     RESAMPLING_FREQ=6.0 #We downsample to 12 Hz (must obey resampling_freq>=filter freq*2)
     
@@ -172,6 +173,7 @@ if __name__=='__main__':
                             fixed_seq_length=FIXED_SEQUENCE_LENGTH,
                             standard_planes=[PLANE_NAME],
                             us_framesize=US_FRAMESIZE,
+                            pose_type=POSE_TYPE,
                             is_interpnans=True,
                             interp_method='linear',
                             is_reject=True,
@@ -194,6 +196,7 @@ if __name__=='__main__':
                             fixed_seq_length=FIXED_SEQUENCE_LENGTH,
                             standard_planes=[PLANE_NAME],
                             us_framesize=US_FRAMESIZE,
+                            pose_type=POSE_TYPE,
                             is_interpnans=True,
                             interp_method='linear',
                             is_reject=True,
@@ -217,6 +220,7 @@ if __name__=='__main__':
                             standard_planes=[PLANE_NAME],
                             us_framesize=US_FRAMESIZE,
                             is_interpnans=True,
+                            pose_type=POSE_TYPE,
                             interp_method='linear',
                             is_reject=True,
                             rejectseq_perc={'pose':0.17,'force':0.12,'imu':0.25},
