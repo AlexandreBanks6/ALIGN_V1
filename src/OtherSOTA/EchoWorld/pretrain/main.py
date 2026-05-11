@@ -34,29 +34,29 @@ import torch.nn.functional as F
 from torch import nn
 import torch.backends.cudnn as cudnn
 from torch.nn.parallel import DistributedDataParallel
-from src.models.vision_transformer import trunc_normal_
-from src.masks.multiblock import MaskCollator as MBMaskCollator
-from src.masks.utils import apply_masks
-from src.utils.distributed import (
+from OtherSOTA.EchoWorld.pretrain.src.models.vision_transformer import trunc_normal_
+from OtherSOTA.EchoWorld.pretrain.src.masks.multiblock import MaskCollator as MBMaskCollator
+from OtherSOTA.EchoWorld.pretrain.src.masks.utils import apply_masks
+from OtherSOTA.EchoWorld.pretrain.src.utils.distributed import (
     init_distributed,
     AllReduce
 )
-from src.utils.logging import (
+from OtherSOTA.EchoWorld.pretrain.src.utils.logging import (
     CSVLogger,
     gpu_timer,
     grad_logger,
     AverageMeter)
-from src.utils.tensors import repeat_interleave_batch
-from src.datasets.echo_datasets import make_echo_dataset
+from OtherSOTA.EchoWorld.pretrain.src.utils.tensors import repeat_interleave_batch
+from OtherSOTA.EchoWorld.pretrain.src.datasets.echo_datasets import make_echo_dataset
 
-from src.helper import (
+from OtherSOTA.EchoWorld.pretrain.src.helper import (
     load_checkpoint,
     init_model,
     # load_checkpoint_cardiac_v3,
     # init_cardiac_model_v4,
     init_opt)
 # from src.transforms import make_cardiac_seq_transforms
-from src.transforms import make_transforms
+from OtherSOTA.EchoWorld.pretrain.src.transforms import make_transforms
 # --
 
 class FullGatherLayer(torch.autograd.Function):

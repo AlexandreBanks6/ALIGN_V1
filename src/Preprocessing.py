@@ -35,7 +35,7 @@ PROBEINIT_T_PROBECURR:,qw,qx,qy,qz,Tx,Ty,Tz,\
 APPENDAGEINIT_T_APPENDAGECURR:,qw,qx,qy,qz,Tx,Ty,Tz,\
 FORCE:,fx,fy,fz,IMU:,g0,g1,g2,a0,a1,a2"
 
-DATA_ROOT='E:\\ALIGN_PhantomData\\'
+DATA_ROOT='..\\..\\..\\Data\\ALIGN_PhantomData\\'
 
 #######Crop To Only US frame Part of Image
 CROP_X_MIN=270

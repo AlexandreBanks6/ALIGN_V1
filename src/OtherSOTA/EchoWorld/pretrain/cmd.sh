@@ -1,0 +1,1 @@
+python main.py --fname configs\\cardiac_vits16_p384x6_simclr_Align.yaml --world-size -1 --rank -0 --dist-url tcp://127.0.0.1:23451 --dist-backend gloo --gpu 0 --intra_weight 1.0 --extra_weight 0.1 --extra_mode simclr  
