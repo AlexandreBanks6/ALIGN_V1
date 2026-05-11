@@ -122,8 +122,91 @@ if __name__=='__main__':
     torch.cuda.manual_seed_all(random_seed)
     random.seed(random_seed)
     np.random.seed(random_seed)
-    
 
+    y = 2 # toggle 0 to 5
+
+    breech_complete_dataset = [2, 3, 4, 5, 11, 12, 17, 18, 22, 23, 24, 25, 28, 29, 35, 38, 39, 40, 42, 43,
+                                                44, 50, 51, 52 ,53, 54, 55, 56, 57, 58, 59, 60, 62, 63, 68, 69, 70, 71, 72,
+                                                73, 74, 75, 76, 77, 81, 82, 85, 86, 87, 91, 92, 93, 94, 95, 97, 98, 100]
+    
+    vertex_complete_dataset = [1, 6, 7, 8, 9, 10, 13, 14, 15, 16, 19, 20, 21, 26, 27, 30, 31, 32, 33, 34, 
+                                                36, 41, 45, 46, 47, 48, 49, 61, 64, 65, 66, 67, 78, 79, 80, 83, 84, 88, 89, 90, 96, 99]
+    
+    ## Breech vs Vertex fetal positions in the code below. ##
+    if y == 0:
+        breech_phantoms_trainval = [x for x in (2, 3, 4, 5, 11, 12, 17, 18, 22, 23, 24, 25, 28, 29, 35, 38, 39, 40, 42, 43,
+                                                44, 50, 51, 52 ,53, 54, 55, 56, 57, 58, 59, 60, 62, 63, 68, 69, 70, 71, 72,
+                                                73, 74, 75, 76, 77, 81, 82, 85, 86)] # in the brackets, add all the phantom numbers corresponding to BREECH and separate with commas
+        test_scans = [x for x in (87, 91, 92, 93, 94, 95, 97, 98, 100)] #can also do = [num, num, num] as opposed ot the x for x in... same for above and below elif statement.
+
+        valid_size = int(len(breech_phantoms_trainval)*(1-validation_split))
+        valid_scans = random.sample(breech_phantoms_trainval,valid_size)
+        train_scans = [x for x in breech_phantoms_trainval if x not in valid_scans]
+        print("breech dataset active")
+
+    elif y == 1:
+        vertex_phantoms_trainval = [x for x in (1, 6, 7, 8, 9, 10, 13, 14, 15, 16, 19, 20, 21, 26, 27, 30, 31, 32, 33, 34, 
+                                                36, 41, 45, 46, 47, 48, 49, 61, 64, 65, 66, 67, 78, 79, 80)] # in the brackets, add all the phantom numbers corresponding to VERTEX and separate with commas
+        test_scans = [x for x in (83, 84, 88, 89, 90, 96, 99)]
+
+        valid_size = int(len(vertex_phantoms_trainval)*(1-validation_split))
+        valid_scans = random.sample(vertex_phantoms_trainval,valid_size)
+        train_scans = [x for x in vertex_phantoms_trainval if x not in valid_scans]
+        print("vertex dataset active")
+
+    elif y == 2:
+         equal_proportions_trainval_phantoms_trainval = [x for x in (2, 3, 4, 5, 11, 12, 17, 18, 22, 23, 24, 25, 28, 29, 35, 38, 39, 40, 42, 43,
+                                                44, 50, 51, 52 ,53, 54, 55, 56, 57, 58, 59, 60, 62, 63, 68, 69, 70, 71, 72,
+                                                73, 74, 75, 76, 77, 81, 82, 85, 86)]
+         
+         vertex_phantoms_trainval = [x for x in (1, 6, 7, 8, 9, 10, 13, 14, 15, 16, 19, 20, 21, 26, 27, 30, 31, 32, 33, 34, 
+                                                36, 41, 45, 46, 47, 48, 49, 61, 64, 65, 66, 67, 78, 79, 80)]
+         
+         test_scans = [x for x in (83, 84, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100)]
+                                                
+         smaller_group = min(len(equal_proportions_trainval_phantoms_trainval), len(vertex_phantoms_trainval))
+         equal_proportions_trainval = (random.sample(equal_proportions_trainval_phantoms_trainval, smaller_group) + random.sample(vertex_phantoms_trainval, smaller_group))
+         random.shuffle(equal_proportions_trainval)
+
+         valid_size = int(len(equal_proportions_trainval)*(1-validation_split))
+         valid_scans = random.sample(equal_proportions_trainval,valid_size)
+         train_scans = [x for x in equal_proportions_trainval if x not in valid_scans]
+         print("equal proportions dataset active")
+
+    elif y == 3:
+        random.shuffle(breech_complete_dataset)
+        breech_test = int(len(breech_complete_dataset)*(1-validation_split)) #Randomly assign 15% of breech scans to test set
+        test_scans = random.sample(breech_complete_dataset, breech_test)
+        breech_randomized_trainval = [x for x in breech_complete_dataset if x not in test_scans]
+        valid_size = int(len(breech_randomized_trainval)*(1-validation_split))
+        valid_scans = random.sample(breech_randomized_trainval,valid_size)
+        train_scans = [x for x in breech_randomized_trainval if x not in valid_scans]
+        print("breech randomized dataset active")
+
+    elif y == 4:
+        random.shuffle(vertex_complete_dataset)
+        vertex_test = int(len(vertex_complete_dataset)*(1-validation_split)) #Randomly assign 15% of vertex scans to test set
+        test_scans = random.sample(vertex_complete_dataset, vertex_test)
+        vertex_randomized_trainval = [x for x in vertex_complete_dataset if x not in test_scans]
+        valid_size = int(len(vertex_randomized_trainval)*(1-validation_split))
+        valid_scans = random.sample(vertex_randomized_trainval,valid_size)
+        train_scans = [x for x in vertex_randomized_trainval if x not in valid_scans]
+        print("vertex randomized dataset active")
+
+    elif y ==5:
+        all_complete_dataset = list(set(breech_complete_dataset + vertex_complete_dataset))
+        random.shuffle(all_complete_dataset)
+        test = int(len(all_complete_dataset)*(1-validation_split)) #Randomly assign 15% of all scans to test set
+        test_scans = random.sample(all_complete_dataset, test)
+        randomized_trainval = [x for x in all_complete_dataset if x not in test_scans]
+        valid_size = int(len(randomized_trainval)*(1-validation_split))
+        valid_scans = random.sample(randomized_trainval,valid_size)
+        train_scans = [x for x in randomized_trainval if x not in valid_scans]
+        print("randomized dataset active")
+
+    
+    #Below lines using all data without considering for BREECH vs. VERTEX
+    """
     trainval_scans=[x for x in range(15,90)] #if x not in [37,39]] #ignores certain scans (39 because it seemed to cause problems for ProbeNet memory)
     test_scans=[x for x in range(90,101)]
 
@@ -131,6 +214,7 @@ if __name__=='__main__':
     valid_size=int(len(trainval_scans)*(1-validation_split)) #Number of scans that will be used in validation
     valid_scans=random.sample(trainval_scans,valid_size)
     train_scans=[x for x in trainval_scans if x not in valid_scans]
+    """
 
 
     # all_scans=[x for x in range(15,101)]
