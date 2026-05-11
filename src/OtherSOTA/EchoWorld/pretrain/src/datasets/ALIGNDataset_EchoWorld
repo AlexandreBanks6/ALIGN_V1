@@ -1,0 +1,99 @@
+"""
+EchoWorld dataloader built as a wrapper around my existing ALIGNDataset class
+ALIGNDataset already does the following processing: 
+makeuniform => NaN interp => lowpass filter => resample
+So when loading data into EchoWorld, we go through the ALIGNDataset class
+
+__getitem__ returns (img1, img2, rel_pos12, rel_pos21) matching
+PairDatasetYY's interface so main.py needs zero logic changes.
+
+"""
+
+import os
+import cv2
+import sys
+import numpy as np
+import torch
+from PIL import Image
+from torch.utils.data import Dataset, DataLoader
+from torch.utils.data.distributed import DistributedSampler
+from scipy.spatial.transform import Rotation
+import logging
+logger=logging.getLogger()
+
+class ALIGNDataset_EchoWorld(Dataset):
+    """
+    Wraps the ALIGNDataset to produce pairs of data expected by EchoWorld.
+    !!!!!!!Make sure that the dataset is not normalized for this call!!!!!!!!!!
+
+    Returns: (img1, img2, rel_pos12, rel_pos21)
+      - img1, img2: transformed torch tensors (C x H x W)
+      - rel_pos12:  relative pose frame1 => frame2, [tx,ty,tz,rx,ry,rz] (6,)
+      - rel_pos21:  relative pose frame2 => frame1, [tx,ty,tz,rx,ry,rz] (6,)
+    
+    """
+
+    #Constant variables 
+
+    QUAT_ORDER='wxyz'
+    TRANS_SCALE=1000.0 #Translation is in meters, convert to mm
+    EULER_ORDER='xyz' #Euler convention for output
+
+
+    # #US Sector Mask parameters
+    # #This masks out everything outside an ultrasound fan region, this might need to be adjusted, run visualize_mask() below to verify
+    # """
+    # The original uses (for img_size=384):
+    # center      = (128*r, 9*r)    where r = img_size/256
+    # axes        = (237*r, 237*r)
+    # angle       = 0
+    # startAngle  = 45
+    # endAngle    = 135
+    
+    # """
+    # IMG_SIZE=156.0
+    # r=IMG_SIZE/256
+    # MASK_CENTER_NORM = (0.5, 0.035)   # (cx/W, cy/H) — normalised centre
+    # MASK_AXES_NORM = (0.926, 0.926) # (ax/W, ay/H) — normalised semi-axes
+    # MASK_ANGLE = 0              # ellipse rotation degrees
+    # MASK_START_ANGLE = 45             # fan start angle degrees
+    # MASK_END_ANGLE = 135            # fan end angle degrees
+
+    def __init__(self,
+                 base_dataset,
+                 transform=None,
+                 num_repeat: int=1000,
+                 img_size: int=224,
+                 max_pair_offset: int=50,
+                 min_pair_offset: int=1,
+                 cache_root: str=None,
+                 apply_us_mask: bool=True):
+        """
+        Args:
+        base_dataset:    ALIGNDataset with is_normalize={'us': False, 'translation': False}
+        transform:       Torchvision transforms (make_transforms from EchoWorld)
+        num_repeat:      Virtual epoch size = num_sequences x num_repeat
+        img_size:        Resize all frames to (img_size x img_size)
+        max_pair_offset: Max frame-index gap for pair sampling.
+                            Set to None to match EchoWorld exactly (any frame in scan).
+        min_pair_offset: Min frame-index gap.
+        cache_root:      Directory containing usframes_cache/. None = cwd.
+        apply_us_mask:   Whether to zero out non-US-fan region (strongly recommended).
+        
+        """
+
+        self.transform=transform
+        self.num_repeat=num_repeat
+        self.img_size=img_size
+        self.max_pair_offset=max_pair_offset
+        self.min_pair_offset=min_pair_offset
+        self.cache_root=cache_root
+        self.apply_us_mask=apply_us_mask
+
+        #Build the US sector mask once at construction time
+        self.sector_mask=self.build_sector_mask(img_size)
+
+        self.sequences: list=[]
+        self.case_list: list=[]
+        self.build_index(base_dataset)
+
