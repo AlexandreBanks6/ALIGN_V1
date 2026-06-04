@@ -954,6 +954,11 @@ def defineAndSplitDataset(validation_split,split_type='EQUALPROP_RANDOM',ignore_
     return train_scans,valid_scans,test_scans
 
 
+def combineDistanceMeasures(trans,quat):
+    combined_dists=(1/89.38)*quat+(1/0.1671)*trans
+    return combined_dists
+
+
 
 
 

@@ -822,7 +822,7 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
                  rnn_layers=1,
                  rnn_bias=True,
                  scale_rotation=1,
-                 use_batchnorm=False,
+                 use_batchnorm='InstanceNorm1d',
                  rnn_flip=True,
                  use_6D_rotinput=False,
                  ):
@@ -851,12 +851,24 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
         #####Define RNN#####
         
         cnn_num_features = int(self.MNet.out_channels) * 3
+
+        ## VD MODIFIED THE LINES BELOW TO TOGGLE BETWEEN BATCHNORM, LAYERNORM, AND INSTANCENORM IN THE PRE-RNN FC LAYER. 
+        cnn_num_features = int(self.MNet.out_channels) * 3
+        if use_batchnorm == 'BatchNorm1d':
+            norm_layer_pre = nn.BatchNorm1d(rnn_hidden_size, momentum=bn_momentum)
+        elif use_batchnorm == 'LayerNorm':
+            norm_layer_pre = nn.LayerNorm(rnn_hidden_size)
+        elif use_batchnorm == 'InstanceNorm1d':
+            norm_layer_pre = nn.InstanceNorm1d(rnn_hidden_size, momentum=bn_momentum)
+        else:
+            norm_layer_pre = nn.InstanceNorm1d(rnn_hidden_size, momentum=bn_momentum)
+            print('Invalid Input For use_batchnorm, using InstanceNorm1d')
+
         self.pre_rnn=nn.Sequential(*[
             nn.Linear(cnn_num_features,rnn_hidden_size,bias=False),
-            (nn.BatchNorm1d(rnn_hidden_size,momentum=bn_momentum) if use_batchnorm==True else nn.LayerNorm(rnn_hidden_size)), 
+            norm_layer_pre, 
             nn.ReLU6(inplace=True),
         ]) #Pre-RNN FC Layer
-        #Replace BatchNorm with InstanceNorm if training batch size is small
 
         rnn_input_channels=rnn_hidden_size+concat_dims #Add the dimensions of the CNN output+other modalities
         self.rnn=ConvGRU(input_channels=rnn_input_channels,hidden_channels=[rnn_hidden_size]*rnn_layers,
@@ -866,10 +878,19 @@ class ProbeNet_RW(nn.Module,utils.KwConfigClass):
                 torch.zeros(rnn_layers, 1, rnn_hidden_size, 1, 1).normal_(std=0.01),
                 requires_grad=True)
 
+        if use_batchnorm == 'BatchNorm1d':
+            norm_layer_post = nn.BatchNorm1d(rnn_hidden_size, momentum=bn_momentum)
+        elif use_batchnorm == 'LayerNorm':
+            norm_layer_post = nn.LayerNorm(rnn_hidden_size)
+        elif use_batchnorm == 'InstanceNorm1d':
+            norm_layer_post = nn.InstanceNorm1d(rnn_hidden_size, momentum=bn_momentum)
+        else:
+            norm_layer_post = nn.InstanceNorm1d(rnn_hidden_size, momentum=bn_momentum)
+            print('Invalid Input For use_batchnorm, using InstanceNorm1d')
 
         self.post_rnn = nn.Sequential(*[
             nn.Linear(rnn_hidden_size, rnn_hidden_size, bias=False),
-            (nn.BatchNorm1d(rnn_hidden_size,momentum=bn_momentum) if use_batchnorm==True else nn.LayerNorm(rnn_hidden_size)),
+            norm_layer_post,
             nn.ReLU6(inplace=True),
             nn.Linear(rnn_hidden_size,input_data_modalities['is_quat']*4+input_data_modalities['is_trans']*3), 
         ]) #Post-RNN FC Layer (output size )
