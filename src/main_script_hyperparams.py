@@ -83,11 +83,11 @@ if __name__=='__main__':
     FILTER_CUTOFF_FREQ=3.0 #Cutoff frequency for low-pass filter applied to signals after resampling (samping should be 2x this value)
 
     ####Checkpoint Save/Load Names####
-    base_model_name_save='model_PROBENET_June4' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
-    base_model_name_load='model_PROBENET_June4'
+    base_model_name_save='model_PROBENET_June5' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
+    base_model_name_load='model_PROBENET_June5'
 
     ####Data Loader Parameters####
-    n_epochs=150
+    n_epochs=4
     batch_size=2
 
     ####Model Parameters#### 
@@ -110,7 +110,8 @@ if __name__=='__main__':
     random.seed(random_seed)
     np.random.seed(random_seed)
 
-    SCANS_TO_IGNORE=[6,40,69,83,89,91] #Mess around with this later before final ablation study, maybe include 99
+    #SCANS_TO_IGNORE=[6,40,69,83,89,91] #Mess around with this later before final ablation study, maybe include 99
+    SCANS_TO_IGNORE=None
     train_scans,valid_scans,test_scans=utils.defineAndSplitDataset(validation_split=validation_split,split_type='EQUALPROP_RANDOM',
                                                                    ignore_scans=SCANS_TO_IGNORE)
     
@@ -160,14 +161,14 @@ if __name__=='__main__':
     } #Set the best parameters at the start
 
     lr_values=[1e-5, 5e-5, 1e-4, 5e-4, 1e-3,5e-3,1e-2]
-    lr_schedulre_names=['OneCycleLR', 'ReduceLROnPlateau', 'CosineAnnealingLR']
+    lr_scheduler_names=['OneCycleLR', 'ReduceLROnPlateau', 'CosineAnnealingLR']
 
     looping_parameters=[
         ('RESAMPLING_FREQ', [6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0]),
         ('seq_chunk_time', [2.0, 3.0, 3.5]),
-        ('lr_and_scheduler', list(itertools.product(lr_values, lr_schedulre_names))),
+        ('lr_and_scheduler', list(itertools.product(lr_values, lr_scheduler_names))),
         ('US_FRAMESIZE', [(128,128), (156,156), (224,224), (256,256)]),
-        ('rnn_hidden_size', [128,64,32]),
+        ('rnn_hidden_size', [256,192,128,64,32]),
         ('rnn_layers', [1,2,3,4]),
         ('width_mult', [0.2,0.4,0.5,0.6,0.8]),
         ('bn_momentum', [0.01,0.05,0.1,0.5]),
@@ -182,9 +183,10 @@ if __name__=='__main__':
         #####################Inner loop of indificual hyperparams#######################
         for looping_parameter_val in looping_parameter_vals:
             #Printing hyperparameter we are looping for
-            looping_parameter_val_str = f'{looping_parameter_val[0]}_{looping_parameter_val[1]}' \
-            if looping_parameter_name == 'lr_and_scheduler' \
-            else str(looping_parameter_val)
+            if looping_parameter_name == 'lr_and_scheduler' or looping_parameter_name=='US_FRAMESIZE':
+                looping_parameter_val_str = f'{looping_parameter_val[0]}_{looping_parameter_val[1]}'
+            else:
+                looping_parameter_val_str=str(looping_parameter_val)
 
             print('=========================')
             print('Training for: '+looping_parameter_name+' = '+str(looping_parameter_val))
@@ -288,15 +290,15 @@ if __name__=='__main__':
                                     show_interp=False,verbose=False) 
 
             
-            print("Train size:", len(train_data)) #VD added these print statements to check dataset sizes after creating datasets with the specified train/valid/test splits
-            print("Valid size:", len(valid_data))
-            print("Test size:", len(test_data))
+            #print("Train size:", len(train_data)) #VD added these print statements to check dataset sizes after creating datasets with the specified train/valid/test splits
+            #print("Valid size:", len(valid_data))
+            #print("Test size:", len(test_data))
             
 
 
             # ########################Set the device to GPU if available#########################
             device = torch.device(0 if torch.cuda.is_available() else 'cpu')
-            print('using device: '+str(device))
+            #print('using device: '+str(device))
 
             #Set the stats of the dataset objects to tensors and GPU for unormalization
             train_data.castStatDictsToTensorAndDevice(device)
@@ -521,6 +523,10 @@ if __name__=='__main__':
             checkpoint_path='models//'+model_name_load+'.pt'
             if not os.path.exists(checkpoint_path):
                 print('No checkpoint found at: '+checkpoint_path+ ' skipping testing...')
+                del model, optimizer, train_data, valid_data, test_data
+                del train_loader, valid_loader
+                del train_obj, loss_fun
+                torch.cuda.empty_cache()
                 #exit()
                 continue
 
