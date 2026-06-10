@@ -37,12 +37,16 @@ import time
 import json
 import itertools
 import argparse
+import warnings
 
 
 LOG_MEMORY_USAGE=False
 if LOG_MEMORY_USAGE:
     os.environ["CUDA_LAUNCH_BLOCKING"] = "1"
 #os.environ["CUDA_LAUNCH_BLOCKING"] = "1"
+
+#Suppress warnings for InstanceNorm1D size flag (not an issue)
+warnings.filterwarnings("ignore",message="input's size at dim.*does not match num_features")
 
 
 ###########Function to initialize the model weights############################
@@ -96,7 +100,7 @@ if __name__=='__main__':
 
     ####Data Loader Parameters####
     n_epochs=4
-    batch_size=4
+    batch_size=2
 
     ####Model Parameters#### 
     #(More model parameters are in model secti on)
