@@ -36,6 +36,7 @@ import torch.nn.functional as F
 import time
 import json
 import itertools
+import argparse
 
 
 LOG_MEMORY_USAGE=False
@@ -73,7 +74,14 @@ def initWeights(m):
 if __name__=='__main__':
 
     ####Init Parameters####
-    PHANTOM_DATA_ROOT='..\\..\\..\\Data\\ALIGN_PhantomData\\'
+    parser=argparse.ArgumentParser()
+    parser.add_argument(
+        '--data_dir',
+        type=str,
+        default='..\\..\\..\\Data\\ALIGN_PhantomData\\' 
+    )
+    args=parser.parse_args()
+    PHANTOM_DATA_ROOT=args.data_dir
     validation_split=0.85
     #validation_split=0.2 #15% of data is used for validation
     #test_split=0.2 #15% of data is used for testing
@@ -88,7 +96,7 @@ if __name__=='__main__':
 
     ####Data Loader Parameters####
     n_epochs=4
-    batch_size=2
+    batch_size=4
 
     ####Model Parameters#### 
     #(More model parameters are in model secti on)
@@ -164,18 +172,39 @@ if __name__=='__main__':
     lr_scheduler_names=['OneCycleLR', 'ReduceLROnPlateau', 'CosineAnnealingLR']
 
     looping_parameters=[
-        ('RESAMPLING_FREQ', [6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0]),
-        ('seq_chunk_time', [2.0, 3.0, 3.5]),
-        ('lr_and_scheduler', list(itertools.product(lr_values, lr_scheduler_names))),
-        ('US_FRAMESIZE', [(128,128), (156,156), (224,224), (256,256)]),
-        ('rnn_hidden_size', [256,192,128,64,32]),
-        ('rnn_layers', [1,2,3,4]),
-        ('width_mult', [0.2,0.4,0.5,0.6,0.8]),
-        ('bn_momentum', [0.01,0.05,0.1,0.5]),
-        ('rnn_bias', [True,False]),
-        ('scale_rotation', [None,1e3]),
-        ('normalize_method_translation', ['lin','stand','clip+lin']),
-    ]
+        ('RESAMPLING_FREQ', [6.0, 8.0, 10.0]),
+    ] #11+21+29=32+29=61
+
+    # looping_parameters=[
+    #     ('RESAMPLING_FREQ', [6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0]),
+    #     ('seq_chunk_time', [2.0, 3.0, 3.5]),
+    #     ('lr_and_scheduler', list(itertools.product(lr_values, lr_scheduler_names))),
+    # ] #11+21+29=32+29=61
+
+    # looping_parameters=[
+    #     ('US_FRAMESIZE', [(128,128), (156,156), (224,224), (256,256)]),
+    #     ('rnn_hidden_size', [256,192,128,64,32]),
+    #     ('rnn_layers', [1,2,3,4]),
+    #     ('width_mult', [0.2,0.4,0.5,0.6,0.8]),
+    #     ('bn_momentum', [0.01,0.05,0.1,0.5]),
+    #     ('rnn_bias', [True,False]),
+    #     ('scale_rotation', [None,1e3]),
+    #     ('normalize_method_translation', ['lin','stand','clip+lin']),
+    # ] #11+21+29=32+29=61
+
+    # looping_parameters=[
+    #     ('RESAMPLING_FREQ', [6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0]),
+    #     ('seq_chunk_time', [2.0, 3.0, 3.5]),
+    #     ('lr_and_scheduler', list(itertools.product(lr_values, lr_scheduler_names))),
+    #     ('US_FRAMESIZE', [(128,128), (156,156), (224,224), (256,256)]),
+    #     ('rnn_hidden_size', [256,192,128,64,32]),
+    #     ('rnn_layers', [1,2,3,4]),
+    #     ('width_mult', [0.2,0.4,0.5,0.6,0.8]),
+    #     ('bn_momentum', [0.01,0.05,0.1,0.5]),
+    #     ('rnn_bias', [True,False]),
+    #     ('scale_rotation', [None,1e3]),
+    #     ('normalize_method_translation', ['lin','stand','clip+lin']),
+    # ] #11+21+29=32+29=61
 
     #########################Outer Loop Over Hyperparameter Names#################
     for looping_parameter_name, looping_parameter_vals in looping_parameters:
