@@ -1,0 +1,10 @@
+#requirements_colab.txt omits torch packages because Colab pre-installs these
+#We also omit the ffmpeg package because it is not needed for model training (just pre-processing)
+easyocr==1.7.2
+pyquaternion==0.9.9
+pytorch-ignite==0.5.3
+torchmetrics==1.7.2
+shapely==2.1.1
+pyclipper==1.3.0.post6
+python-bidi==0.6.6
+opencv-contrib-python==4.11.0.86
