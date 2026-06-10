@@ -197,13 +197,13 @@ def modelTester(seq_chunk,test_loader,model,test_logger,device,seq_len,model_typ
             store['final_us_frames']    = torch.cat(store['final_us_frames'],    dim=0)
     
     #Saving the testing results
-    save_dir='stats//pred_results//'
+    save_dir=os.path.join('stats','pred_results')
     os.makedirs(save_dir, exist_ok=True)
-    save_path=save_dir+model_name_save+'.pt'
+    save_path=os.path.join(save_dir,model_name_save+'.pt')
     #Make sure the path doesn't exist
     num_val=0
     while os.path.exists(save_path):
-        save_path=save_dir+model_name_save+'_'+str(num_val)+'.pt'
+        save_path=os.path.join(save_dir,model_name_save+'_'+str(num_val)+'.pt')
         num_val+=1
     torch.save(predictions_by_seq, save_path)
     

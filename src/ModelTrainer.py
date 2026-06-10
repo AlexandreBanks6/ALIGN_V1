@@ -17,7 +17,7 @@ from sononet import SonoNet
 class ModelTrainer(nn.Module):
     def __init__(self,model,loss_fun,train_loader,valid_loader,optimizer,num_epochs,device,
                  seq_len,seq_chunk,input_data_modalities,verbose=False,
-                 checkpoint_savedir='models//',model_name_save='model',model_name_load='model',start_from_checkpoint=False,
+                 checkpoint_savedir='models',model_name_save='model',model_name_load='model',start_from_checkpoint=False,
                  model_type='ALIGN',many_to_one=True,LR_scheduler=None):
         super(ModelTrainer,self).__init__()
         self.model=model
@@ -42,14 +42,14 @@ class ModelTrainer(nn.Module):
         self.checkpoint_savedir=checkpoint_savedir
         self.model_name_save=model_name_save
         self.model_name_load=model_name_load
-        self.checkpoint_savepath=checkpoint_savedir+model_name_save+'.pt' if checkpoint_savedir else None
+        self.checkpoint_savepath=os.path.join(checkpoint_savedir, model_name_save + '.pt') if checkpoint_savedir else None
         #Create a different savepath if this exists
         num_val=0
         while os.path.exists(self.checkpoint_savepath):
-            self.checkpoint_savepath=checkpoint_savedir+model_name_save+'_'+str(num_val)+'.pt' if checkpoint_savedir else None
+            self.checkpoint_savepath=os.path.join(checkpoint_savedir,model_name_save+'_'+str(num_val)+'.pt') if checkpoint_savedir else None
             num_val+=1
             
-        self.checkpoint_loadpath=checkpoint_savedir+model_name_load+'.pt' if checkpoint_savedir else None
+        self.checkpoint_loadpath=os.path.join(checkpoint_savedir,model_name_load+'.pt') if checkpoint_savedir else None
         self.start_epoch=0
         self.best_valid_loss=float(10000.0)
 
@@ -62,12 +62,12 @@ class ModelTrainer(nn.Module):
             self.teacher_model.eval() #Sets it in evaluation mode
 
         #Logger save path (saved at end of training)
-        logger_save_dir='logs//'+model_name_save+'//'
+        logger_save_dir=os.path.join('logs',model_name_save)
         if not os.path.isdir(logger_save_dir):
             os.makedirs(logger_save_dir,exist_ok=True)
         
-        self.train_logger_save_path=logger_save_dir+'train_logger.json'
-        self.valid_logger_save_path=logger_save_dir+'valid_logger.json'
+        self.train_logger_save_path=os.path.join(logger_save_dir,'train_logger.json')
+        self.valid_logger_save_path=os.path.join(logger_save_dir,'valid_logger.json')
         
         #Load from checkpoint
         if start_from_checkpoint and os.path.isfile(self.checkpoint_loadpath):

@@ -167,16 +167,16 @@ class ALIGNDataset(Dataset):
         for i in self.participants_num: #Loops for all the participants indicated in participants_num
             ###########File names#########
             #participant directory
-            participant_directory=self.data_root+'Phantom_'+str(i)+'\\'   
+            participant_directory=os.path.join(self.data_root,'Phantom_'+str(i))   
             if not os.path.isdir(participant_directory): continue #Continues if the participant directory does not exists
             
             if self.verbose:
                 print(participant_directory) 
 
-            csv_file=glob(participant_directory+'preprocessed.csv')[0] #preprocessed data .csv
+            csv_file=glob(os.path.join(participant_directory, 'preprocessed.csv'))[0] #preprocessed data .csv
             if not csv_file: continue
 
-            with open(participant_directory+'FrameSeq.yaml','r') as f:
+            with open(os.path.join(participant_directory,'FrameSeq.yaml'),'r') as f:
                 sequence_indices_yaml=yaml.safe_load(f) #Gets start/end sequence for every standard plane type
                 f.close()
 
@@ -420,7 +420,7 @@ class ALIGNDataset(Dataset):
                         #Load US frames from .jpg and record stat values
                         us_frames=[]
                         for k in us_frame_numbers_perplane:
-                            frame=cv2.imread(participant_directory+'usframes\\'+str(k)+'.jpg',cv2.IMREAD_GRAYSCALE)
+                            frame=cv2.imread(os.path.join(participant_directory,'usframes',str(k)+'.jpg'),cv2.IMREAD_GRAYSCALE)
                             if frame is None:
                                 if self.verbose:
                                     print('Missing US Frame: '+participant_directory+'usframes\\'+str(int(k))+'.jpg')
@@ -454,7 +454,7 @@ class ALIGNDataset(Dataset):
                         #Load US frames from .jpg
                         us_frames=[]
                         for k in us_frame_numbers_perplane:
-                            frame=cv2.imread(participant_directory+'usframes\\'+str(k)+'.jpg',cv2.IMREAD_GRAYSCALE)
+                            frame=cv2.imread(os.path.join(participant_directory,'usframes',str(k)+'.jpg'),cv2.IMREAD_GRAYSCALE)
                             if frame is None:
                                 if self.verbose:
                                     print('Missing US Frame: '+participant_directory+'usframes\\'+str(int(k))+'.jpg')
@@ -469,10 +469,10 @@ class ALIGNDataset(Dataset):
                         us_array_perplane=np.stack(us_frames,axis=0).astype(dtype='float32') #(N,1,H,W)
                    
                     #######We cache the ultrasound frames array to a .npy file for faster loading in __getitem__ so we don't need to do pre-processing########
-                    participant_name=participant_directory.rstrip('\\').split('\\')[-1] #Gets the part of the file name on the external drive that refers to the participant directory
-                    cache_dir='usframes_cache\\'+participant_name+'\\' #Cache directory is under current project directory
+                    participant_name = os.path.basename(os.path.normpath(participant_directory)) #Gets the part of the file name on the external drive that refers to the participant directory
+                    cache_dir = os.path.join('usframes_cache', participant_name) #Cache directory is under current project directory
                     os.makedirs(cache_dir,exist_ok=True) #Makes the directory if it doesn't exist
-                    cache_file=cache_dir+plane_name+'.npy'
+                    cache_file=os.path.join(cache_dir, plane_name + '.npy')
                     np.save(cache_file,us_array_perplane) #Save ultrasound array to cache file for fast load in __getitem__
 
                     #We update the data_by_scan to be indexed via the participant_directory and the plane name
@@ -516,9 +516,9 @@ class ALIGNDataset(Dataset):
             imu_array = full_participant_data['imu_array'].copy()
 
             ####Extract cached ultrasound frames
-            participant_name=scan_path.rstrip('\\').split('\\')[-1]
-            cache_dir='usframes_cache\\'+participant_name+'\\'
-            cache_file=cache_dir+plane_name+'.npy'
+            participant_name=os.path.basename(os.path.normpath(scan_path))
+            cache_dir=os.path.join('usframes_cache', participant_name)
+            cache_file=os.path.join(cache_dir, plane_name + '.npy')
             us_array=np.load(cache_file)
 
             ###########Runs Normalization on Data if we are normalizing#########
@@ -711,9 +711,9 @@ class ALIGNDataset(Dataset):
 
         #####Get US Frames########
         #Loads them in from cache .npy files =>This optimizes loading speed
-        participant_name=scan_path.rstrip('\\').split('\\')[-1]
-        cache_dir='usframes_cache\\'+participant_name+'\\'
-        cache_file=cache_dir+plane_name+'.npy'
+        participant_name=os.path.basename(os.path.normpath(scan_path))
+        cache_dir=os.path.join('usframes_cache', participant_name)
+        cache_file=os.path.join(cache_dir, plane_name + '.npy')
         us_array=np.load(cache_file)
 
         ###########Padding Sequence if we have global sequence length########

@@ -82,7 +82,7 @@ if __name__=='__main__':
     parser.add_argument(
         '--data_dir',
         type=str,
-        default='..\\..\\..\\Data\\ALIGN_PhantomData\\' 
+        default=os.path.join('..', '..', '..', 'Data', 'ALIGN_PhantomData')
     )
     args=parser.parse_args()
     PHANTOM_DATA_ROOT=args.data_dir
@@ -525,21 +525,21 @@ if __name__=='__main__':
             train_obj=ModelTrainer(model,loss_fun,train_loader,valid_loader,
                                 optimizer,n_epochs,device,
                                 train_data.fixed_seq_length[PLANE_NAME],seq_chunk,input_data_modalities=INPUT_DATA_MODALITIES,verbose=LOG_MEMORY_USAGE,
-                                checkpoint_savedir='models//',model_name_save=model_name_save,model_name_load=model_name_load,start_from_checkpoint=False,
+                                checkpoint_savedir='models',model_name_save=model_name_save,model_name_load=model_name_load,start_from_checkpoint=False,
                                 model_type=model_type,many_to_one=MANY_TO_ONE,LR_scheduler=LR_scheduler) #Use HC sequence length in model trainer for now
 
             #Run Training
             train_obj.trainWithSeqSlices()
 
             ############################Plotting Results############################
-            with open('logs\\'+str(model_name_save)+'\\train_logger.json') as f:
+            with open(os.path.join('logs', str(model_name_save), 'train_logger.json')) as f:
                 train_logger=json.load(f)
 
-            with open('logs\\'+str(model_name_save)+'\\valid_logger.json') as f:
+            with open(os.path.join('logs', str(model_name_save), 'valid_logger.json')) as f:
                 valid_logger=json.load(f)
 
             #Plot training loss
-            plot_dir_name='figs//'+model_name_save+'//'
+            plot_dir_name=os.path.join('figs', model_name_save)
             if not os.path.isdir(plot_dir_name):
                 os.mkdir(plot_dir_name)
             utils.plotTrainingLoss(train_logger,save_file=plot_dir_name+'loss_vs_seqslice'+'.svg',seq_chunk_conversion=RESAMPLING_FREQ)
@@ -553,7 +553,7 @@ if __name__=='__main__':
                                         seq_chunk_conversion=RESAMPLING_FREQ)
             
             ###########################Model Testing###########################
-            checkpoint_path='models//'+model_name_load+'.pt'
+            checkpoint_path=os.path.join('models',model_name_load+'.pt')
             if not os.path.exists(checkpoint_path):
                 print('No checkpoint found at: '+checkpoint_path+ ' skipping testing...')
                 del model, optimizer, train_data, valid_data, test_data
@@ -583,10 +583,10 @@ if __name__=='__main__':
             valid_trans_acc_std=checkpoint_model['trans_acc_std']
             valid_quat_acc_avg=checkpoint_model['quat_acc_avg']
             valid_quat_acc_std=checkpoint_model['quat_acc_std']
-            plot_dir_name='stats//'
+            plot_dir_name='stats'
             if not os.path.isdir(plot_dir_name):
                 os.mkdir(plot_dir_name)
-            utils.computeTestStats(test_logger,valid_trans_acc_avg,valid_trans_acc_std,valid_quat_acc_avg,valid_quat_acc_std,save_file=plot_dir_name+model_name_save+'_stats.json',trans_units='cm')
+            utils.computeTestStats(test_logger,valid_trans_acc_avg,valid_trans_acc_std,valid_quat_acc_avg,valid_quat_acc_std,save_file=os.path.join(plot_dir_name, model_name_save + '_stats.json'),trans_units='cm')
 
 
             #########Collecting results for hyperparameter tests#########
@@ -634,7 +634,7 @@ if __name__=='__main__':
         print(f"Valid Quaternion Error: {best_result['valid_quat_acc_avg']:.2f} (STD={best_result['valid_quat_acc_std']:.2f}) degrees")
 
         #Store the results of the loop over all values of this hyperparameter
-        with open(f'logs//{base_model_name_save}_hyperparam_{looping_parameter_name}_loopresults.json', 'w') as f:
+        with open(os.path.join('logs', f'{base_model_name_save}_hyperparam_{looping_parameter_name}_loopresults.json'), 'w') as f:
             json.dump(currentparam_results_total, f, indent=2, default=str)
             
         
@@ -645,7 +645,7 @@ if __name__=='__main__':
         print(f'  {param_name}: {value}')
     
     #Storing the final results
-    with open('logs//'+base_model_name_save+'_final_best_hyperparams.json', 'w') as f:
+    with open(os.path.join('logs', base_model_name_save + '_final_best_hyperparams.json'), 'w') as f:
         json.dump(best_parameters, f, indent=2, default=str)
         
 
