@@ -323,6 +323,7 @@ if __name__=='__main__':
                                     show_interp=False,verbose=False) 
 
             
+            print("Completed Loading Data. Train Size: "+str(len(train_data))+" Valid Size: "+str(len(valid_data))+" Test Size: "+str(len(test_data)))
             #print("Train size:", len(train_data)) #VD added these print statements to check dataset sizes after creating datasets with the specified train/valid/test splits
             #print("Valid size:", len(valid_data))
             #print("Test size:", len(test_data))
