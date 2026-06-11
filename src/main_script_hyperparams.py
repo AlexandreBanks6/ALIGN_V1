@@ -175,40 +175,19 @@ if __name__=='__main__':
     lr_values=[1e-5, 5e-5, 1e-4, 5e-4, 1e-3,5e-3,1e-2]
     lr_scheduler_names=['OneCycleLR', 'ReduceLROnPlateau', 'CosineAnnealingLR']
 
-    # looping_parameters=[
-    #     ('RESAMPLING_FREQ', [6.0, 8.0, 10.0]),
-    # ] #11+21+29=32+29=61
-
     looping_parameters=[
         ('RESAMPLING_FREQ', [6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0]),
         ('seq_chunk_time', [2.0, 3.0, 3.5]),
         ('US_FRAMESIZE', [(128,128), (156,156), (224,224), (256,256)]),
         ('normalize_method_translation', ['lin','stand','clip+lin']),
+        ('lr_and_scheduler', list(itertools.product(lr_values, lr_scheduler_names))),
+        ('rnn_hidden_size', [256,192,128,64,32]),
+        ('rnn_layers', [1,2,3,4]),
+        ('width_mult', [0.2,0.4,0.5,0.6,0.8]),
+        ('bn_momentum', [0.01,0.05,0.1,0.5]),
+        ('rnn_bias', [True,False]),
+        ('scale_rotation', [None,1e3]),
     ] #11+21+29=32+29=61
-
-    # looping_parameters=[
-    #     ('lr_and_scheduler', list(itertools.product(lr_values, lr_scheduler_names))),
-    #     ('rnn_hidden_size', [256,192,128,64,32]),
-    #     ('rnn_layers', [1,2,3,4]),
-    #     ('width_mult', [0.2,0.4,0.5,0.6,0.8]),
-    #     ('bn_momentum', [0.01,0.05,0.1,0.5]),
-    #     ('rnn_bias', [True,False]),
-    #     ('scale_rotation', [None,1e3]),
-    # ] #11+21+29=32+29=61
-
-    # looping_parameters=[
-    #     ('RESAMPLING_FREQ', [6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0]),
-    #     ('seq_chunk_time', [2.0, 3.0, 3.5]),
-    #     ('US_FRAMESIZE', [(128,128), (156,156), (224,224), (256,256)]),
-    #     ('normalize_method_translation', ['lin','stand','clip+lin']),
-    #     ('lr_and_scheduler', list(itertools.product(lr_values, lr_scheduler_names))),
-    #     ('rnn_hidden_size', [256,192,128,64,32]),
-    #     ('rnn_layers', [1,2,3,4]),
-    #     ('width_mult', [0.2,0.4,0.5,0.6,0.8]),
-    #     ('bn_momentum', [0.01,0.05,0.1,0.5]),
-    #     ('rnn_bias', [True,False]),
-    #     ('scale_rotation', [None,1e3]),
-    # ] #11+21+29=32+29=61
 
     #########################Outer Loop Over Hyperparameter Names#################
     for looping_parameter_name, looping_parameter_vals in looping_parameters:
