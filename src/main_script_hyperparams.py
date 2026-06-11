@@ -180,7 +180,7 @@ if __name__=='__main__':
     # ] #11+21+29=32+29=61
 
     looping_parameters=[
-        ('RESAMPLING_FREQ', [6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0]),
+        ('RESAMPLING_FREQ', [6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0]),
         ('seq_chunk_time', [2.0, 3.0, 3.5]),
         ('US_FRAMESIZE', [(128,128), (156,156), (224,224), (256,256)]),
         ('normalize_method_translation', ['lin','stand','clip+lin']),
@@ -197,7 +197,7 @@ if __name__=='__main__':
     # ] #11+21+29=32+29=61
 
     # looping_parameters=[
-    #     ('RESAMPLING_FREQ', [6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0]),
+    #     ('RESAMPLING_FREQ', [6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0]),
     #     ('seq_chunk_time', [2.0, 3.0, 3.5]),
     #     ('US_FRAMESIZE', [(128,128), (156,156), (224,224), (256,256)]),
     #     ('normalize_method_translation', ['lin','stand','clip+lin']),
