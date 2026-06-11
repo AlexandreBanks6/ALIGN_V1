@@ -21,7 +21,8 @@ EXCLUDE_PREFIXES = (
     'depthvideo_',
     'irLeftvideo_',
     'irRightvideo_',
-    'rgbvideo_'
+    'rgbvideo_',
+    'usvideo_'
 )
 
 # Create remote directory first
