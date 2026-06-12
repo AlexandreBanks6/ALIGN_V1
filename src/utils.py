@@ -823,13 +823,22 @@ def quat_to_rot6d(q):
 
 #####################Function To Split Dataset Depending On User Preference###############
 
-def defineAndSplitDataset(validation_split,split_type='EQUALPROP_RANDOM',ignore_scans=None):
+def defineAndSplitDataset(train_split,validation_split,test_split,split_type='EQUALPROP_RANDOM',ignore_scans=None):
     '''
+    train_split + validation_split + test_split must sum to 1.0
+    e.g. train_split=0.65, validation_split=0.25, test_split=0.10
+
     split_type can be: 'BREECH_PRESET', 'VERTEX_PRESET','EQUALPROP_PRESET',
                         'BREECH_RANDOM', 'VERTEX_RANDOM','EQUALPROP_RANDOM'
 
     '''
+    #Enforce splits summing to 1
+    assert abs(train_split + validation_split + test_split - 1.0) < 1e-6, \
+        f"Splits must sum to 1.0, got {train_split + validation_split + test_split:.4f}"
     
+    #For "PRESET" splits where test is hardcoded, this is fraction of validation data in remaining trainval pool
+    trainval_to_valid = validation_split / (train_split + validation_split)
+
     breech_complete_dataset = [2, 3, 4, 5, 11, 12, 17, 18, 22, 23, 24, 25, 28, 29, 35, 38, 39, 40, 42, 43,
                                                 44, 50, 51, 52 ,53, 54, 55, 56, 57, 58, 59, 60, 62, 63, 68, 69, 70, 71, 72,
                                                 73, 74, 75, 76, 77, 81, 82, 85, 86, 87, 91, 92, 93, 94, 95, 97, 98, 100]
@@ -856,7 +865,7 @@ def defineAndSplitDataset(validation_split,split_type='EQUALPROP_RANDOM',ignore_
             breech_phantoms_trainval=[item for item in breech_phantoms_trainval if item not in ignore_set]
             test_scans=[item for item in test_scans if item not in ignore_set]
         
-        valid_size = int(len(breech_phantoms_trainval)*(1-validation_split))
+        valid_size = int(len(breech_phantoms_trainval)*trainval_to_valid)
         valid_scans = random.sample(breech_phantoms_trainval,valid_size)
         train_scans = [x for x in breech_phantoms_trainval if x not in valid_scans]
         print("breech dataset active")
@@ -871,7 +880,7 @@ def defineAndSplitDataset(validation_split,split_type='EQUALPROP_RANDOM',ignore_
             vertex_phantoms_trainval=[item for item in vertex_phantoms_trainval if item not in ignore_set]
             test_scans=[item for item in test_scans if item not in ignore_set]
 
-        valid_size = int(len(vertex_phantoms_trainval)*(1-validation_split))
+        valid_size = int(len(vertex_phantoms_trainval)*trainval_to_valid)
         valid_scans = random.sample(vertex_phantoms_trainval,valid_size)
         train_scans = [x for x in vertex_phantoms_trainval if x not in valid_scans]
         print("vertex dataset active")
@@ -896,27 +905,27 @@ def defineAndSplitDataset(validation_split,split_type='EQUALPROP_RANDOM',ignore_
             equal_proportions_trainval = (random.sample(equal_proportions_trainval_phantoms_trainval, smaller_group) + random.sample(vertex_phantoms_trainval, smaller_group))
             random.shuffle(equal_proportions_trainval)
 
-            valid_size = int(len(equal_proportions_trainval)*(1-validation_split))
+            valid_size = int(len(equal_proportions_trainval)*trainval_to_valid)
             valid_scans = random.sample(equal_proportions_trainval,valid_size)
             train_scans = [x for x in equal_proportions_trainval if x not in valid_scans]
             print("equal proportions dataset active")
 
     elif split_type == 'BREECH_RANDOM': #Randomized breech
         random.shuffle(breech_complete_dataset)
-        breech_test = int(len(breech_complete_dataset)*(1-validation_split)) #Randomly assign 15% of breech scans to test set
+        breech_test = int(len(breech_complete_dataset)*test_split) #Randomly assign 15% of breech scans to test set
         test_scans = random.sample(breech_complete_dataset, breech_test)
         breech_randomized_trainval = [x for x in breech_complete_dataset if x not in test_scans]
-        valid_size = int(len(breech_randomized_trainval)*(1-validation_split))
+        valid_size = int(len(breech_randomized_trainval)*trainval_to_valid)
         valid_scans = random.sample(breech_randomized_trainval,valid_size)
         train_scans = [x for x in breech_randomized_trainval if x not in valid_scans]
         print("breech randomized dataset active")
 
     elif split_type == 'VERTEX_RANDOM': #Randomized vertex
         random.shuffle(vertex_complete_dataset)
-        vertex_test = int(len(vertex_complete_dataset)*(1-validation_split)) #Randomly assign 15% of vertex scans to test set
+        vertex_test = int(len(vertex_complete_dataset)*test_split) #Randomly assign 15% of vertex scans to test set
         test_scans = random.sample(vertex_complete_dataset, vertex_test)
         vertex_randomized_trainval = [x for x in vertex_complete_dataset if x not in test_scans]
-        valid_size = int(len(vertex_randomized_trainval)*(1-validation_split))
+        valid_size = int(len(vertex_randomized_trainval)*trainval_to_valid)
         valid_scans = random.sample(vertex_randomized_trainval,valid_size)
         train_scans = [x for x in vertex_randomized_trainval if x not in valid_scans]
         print("vertex randomized dataset active")
@@ -924,20 +933,20 @@ def defineAndSplitDataset(validation_split,split_type='EQUALPROP_RANDOM',ignore_
     else: #This is randomized equal proportions dataset
         
         #Split breech independently
-        test_size_breech = int(len(breech_complete_dataset)*(1-validation_split))
+        test_size_breech = int(len(breech_complete_dataset)*test_split)
         test_scans_breech=random.sample(breech_complete_dataset,test_size_breech)
         trainval_breech=[x for x in breech_complete_dataset if x not in test_scans_breech]
 
-        valid_size_breech=int(len(trainval_breech)*(1-validation_split))
+        valid_size_breech=int(len(trainval_breech)*trainval_to_valid)
         valid_scans_breech=random.sample(trainval_breech,valid_size_breech)
         train_scans_breech=[x for x in trainval_breech if x not in valid_scans_breech]
 
         #Split vertex independently
-        test_size_vertex = int(len(vertex_complete_dataset)*(1-validation_split))
+        test_size_vertex = int(len(vertex_complete_dataset)*test_split)
         test_scans_vertex=random.sample(vertex_complete_dataset,test_size_vertex)
         trainval_vertex=[x for x in vertex_complete_dataset if x not in test_scans_vertex]
 
-        valid_size_vertex=int(len(trainval_vertex)*(1-validation_split))
+        valid_size_vertex=int(len(trainval_vertex)*trainval_to_valid)
         valid_scans_vertex=random.sample(trainval_vertex,valid_size_vertex)
         train_scans_vertex=[x for x in trainval_vertex if x not in valid_scans_vertex]
 

@@ -58,7 +58,7 @@ class ModelTrainer(nn.Module):
         if self.model_type=='PROBENET' or self.model_type=='ALIGN_AUX':
             #We need to load in SONONET for the auxiliary loss
             self.teacher_model=SonoNet('SN64') #This predicts the class probabilities of different standard planes and we use for auxiliary loss
-            self.teacher_model.to(self.device)
+            self.teacher_model=self.teacher_model.to(self.device)
             self.teacher_model.eval() #Sets it in evaluation mode
 
         #Logger save path (saved at end of training)
@@ -99,7 +99,7 @@ class ModelTrainer(nn.Module):
         #Loads from checkpoint if we are doing that
         checkpoint=torch.load(self.checkpoint_loadpath)
         self.model.load_state_dict(checkpoint['model_state_dict'])  
-        self.model.to(self.device)
+        self.model=self.model.to(self.device)
         self.optimizer.load_state_dict(checkpoint['optimizer_state_dict']) 
         self.start_epoch=checkpoint['epoch']
         self.best_valid_loss=checkpoint['best_valid_loss']     

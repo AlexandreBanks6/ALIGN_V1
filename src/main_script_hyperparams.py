@@ -78,28 +78,31 @@ def initWeights(m):
 if __name__=='__main__':
 
     ####Init Parameters####
-    parser=argparse.ArgumentParser()
-    parser.add_argument(
-        '--data_dir',
-        type=str,
-        default=os.path.join('..', '..', '..', 'Data', 'ALIGN_PhantomData')
-    )
-    args=parser.parse_args()
-    PHANTOM_DATA_ROOT=args.data_dir
-    validation_split=0.85
+    # parser=argparse.ArgumentParser()
+    # parser.add_argument(
+    #     '--data_dir',
+    #     type=str,
+    #     default=os.path.join('..', '..', '..', 'Data', 'ALIGN_PhantomData')
+    # )
+    # args=parser.parse_args()
+    # PHANTOM_DATA_ROOT=args.data_dir
+    PHANTOM_DATA_ROOT = os.path.join('..', '..', '..', 'Data', 'ALIGN_PhantomData')
+    train_split=0.7
+    valid_split=0.23
+    test_split=0.07 #Don't need much testing for the hyperparam tuning
+    #validation_split=0.80
     #validation_split=0.2 #15% of data is used for validation
     #test_split=0.2 #15% of data is used for testing
     PLANE_NAME='HC' #This is worst performing SP
-    FIXED_SEQUENCE_LENGTH={'AC':10.0,'FL':16.0,'HC':18.0,'TCD':16.0} #in seconds (average total seq length is 18.0 seconds)
+    FIXED_SEQUENCE_LENGTH={'AC':10.0,'FL':16.0,'HC':18.0,'TCD':16.0} #in seconds
     POSE_TYPE='MOM_T_PROBE' #Options include: MOM_T_PROBE, MOM_T_APPENDAGE, PROBEINIT_T_PROBECURR, APPENDAGEINIT_T_APPENDAGECURR
-    FILTER_CUTOFF_FREQ=3.0 #Cutoff frequency for low-pass filter applied to signals after resampling (samping should be 2x this value)
 
     ####Checkpoint Save/Load Names####
-    base_model_name_save='model_PROBENET_June5' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
-    base_model_name_load='model_PROBENET_June5'
+    base_model_name_save='model_PROBENET_June12' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
+    base_model_name_load='model_PROBENET_June12'
 
     ####Data Loader Parameters####
-    n_epochs=150
+    n_epochs=2
     batch_size=2
 
     ####Model Parameters#### 
@@ -124,8 +127,8 @@ if __name__=='__main__':
 
     #SCANS_TO_IGNORE=[6,40,69,83,89,91] #Mess around with this later before final ablation study, maybe include 99
     SCANS_TO_IGNORE=None
-    train_scans,valid_scans,test_scans=utils.defineAndSplitDataset(validation_split=validation_split,split_type='EQUALPROP_RANDOM',
-                                                                   ignore_scans=SCANS_TO_IGNORE)
+    train_scans,valid_scans,test_scans=utils.defineAndSplitDataset(train_split=train_split,validation_split=valid_split,test_split=test_split,
+                                                                   split_type='EQUALPROP_RANDOM',ignore_scans=SCANS_TO_IGNORE)
     
     #Below lines using all data without considering for BREECH vs. VERTEX (can ignore)
     """
@@ -160,19 +163,19 @@ if __name__=='__main__':
     best_parameters={
         'RESAMPLING_FREQ': 6.0,
         'seq_chunk_time': 3.0,
+        'US_FRAMESIZE': (156,156),
+        'normalize_method_translation': 'lin',
         'learning_rate': 1e-3,
         'lr_scheduler': 'OneCycleLR',
-        'US_FRAMESIZE': (156,156),
         'rnn_hidden_size': 128,
         'rnn_layers': 1,
         'width_mult': 0.5,
         'bn_momentum': 0.01,
         'rnn_bias': True,
-        'scale_rotation': None,
-        'normalize_method_translation': 'lin',
+        'scale_rotation': None,        
     } #Set the best parameters at the start
 
-    lr_values=[1e-5, 5e-5, 1e-4, 5e-4, 1e-3,5e-3,1e-2]
+    lr_values=[1e-5,5e-5,1e-4,5e-4,1e-3,5e-3,1e-2]
     lr_scheduler_names=['OneCycleLR', 'ReduceLROnPlateau', 'CosineAnnealingLR']
 
     looping_parameters=[
@@ -229,6 +232,12 @@ if __name__=='__main__':
             scale_rotation=curr_parameters['scale_rotation']
             normalize_method_translation=curr_parameters['normalize_method_translation']      
 
+            if RESAMPLING_FREQ==6.0:
+                FILTER_CUTOFF_FREQ=3.0 #Cutoff frequency for low-pass filter applied to signals after resampling (samping should be 2x this value)
+            if RESAMPLING_FREQ==8.0:
+                FILTER_CUTOFF_FREQ=4.0 #Cutoff frequency for low-pass filter applied to signals after resampling (samping should be 2x this value)
+            if RESAMPLING_FREQ>=10.0:
+                FILTER_CUTOFF_FREQ=5.0 #Cutoff frequency for low-pass filter applied to signals after resampling (samping should be 2x this value)
 
             ##################Setup datasets##################
             #######Create Datasets
@@ -241,7 +250,8 @@ if __name__=='__main__':
                                     is_interpnans=True,
                                     interp_method='linear',
                                     is_reject=True,
-                                    rejectseq_perc={'pose':0.17,'force':0.12,'imu':0.25},
+                                    rejectseq_perc={'pose':0.17,'force':0.15,'imu':0.25},#{'pose':0.17,'force':0.12,'imu':0.25},
+                                    end_seq_reject_perc=0.04,
                                     is_normalize={'translation':True,'force':True,'gyro':True,'accel':True,'us':True},
                                     normalize_method={'translation':normalize_method_translation,'force':'lin','gyro':'lin','accel':'lin','us':'basic'},
                                     normalize_perSP=True,
@@ -264,7 +274,8 @@ if __name__=='__main__':
                                     is_interpnans=True,
                                     interp_method='linear',
                                     is_reject=True,
-                                    rejectseq_perc={'pose':0.17,'force':0.12,'imu':0.25},
+                                    rejectseq_perc={'pose':0.17,'force':0.15,'imu':0.25},#{'pose':0.17,'force':0.12,'imu':0.25},
+                                    end_seq_reject_perc=0.04,
                                     is_normalize={'translation':True,'force':True,'gyro':True,'accel':True,'us':True},
                                     normalize_method={'translation':normalize_method_translation,'force':'lin','gyro':'lin','accel':'lin','us':'basic'},
                                     normalize_perSP=True,
@@ -287,7 +298,8 @@ if __name__=='__main__':
                                     pose_type=POSE_TYPE,
                                     interp_method='linear',
                                     is_reject=True,
-                                    rejectseq_perc={'pose':0.17,'force':0.12,'imu':0.25},
+                                    rejectseq_perc={'pose':0.17,'force':0.15,'imu':0.25},#{'pose':0.17,'force':0.12,'imu':0.25},
+                                    end_seq_reject_perc=0.04,
                                     is_normalize={'translation':True,'force':True,'gyro':True,'accel':True,'us':True},
                                     normalize_method={'translation':normalize_method_translation,'force':'lin','gyro':'lin','accel':'lin','us':'basic'},
                                     normalize_perSP=True,
@@ -430,7 +442,7 @@ if __name__=='__main__':
                 teacher_class_weights *= 14
                 teacher_class_weights = teacher_class_weights.unsqueeze(0).unsqueeze(0)
                 auxiliary_weights=teacher_class_weights #Vector of weights multiplying prediction probabilities
-                auxiliary_weights.to(device)
+                auxiliary_weights=auxiliary_weights.to(device)
 
                 loss_fun=LossFunctions.AngleErrDistNormLoss(alpha,beta,gamma,delta,auxiliary_weights,theta,is_aux_loss=False)
 
@@ -450,7 +462,7 @@ if __name__=='__main__':
                 teacher_class_weights *= 14
                 teacher_class_weights = teacher_class_weights.unsqueeze(0).unsqueeze(0)
                 auxiliary_weights=teacher_class_weights #Vector of weights multiplying prediction probabilities
-                auxiliary_weights.to(device)
+                auxiliary_weights=auxiliary_weights.to(device)
 
 
                 loss_fun=LossFunctions.AngleErrDistNormLoss(alpha,beta,gamma,delta,auxiliary_weights,theta,is_aux_loss=True,verbose=False)
@@ -468,14 +480,14 @@ if __name__=='__main__':
                 teacher_class_weights *= 14
                 teacher_class_weights = teacher_class_weights.unsqueeze(0).unsqueeze(0)
                 auxiliary_weights=teacher_class_weights #Vector of weights multiplying prediction probabilities
-                auxiliary_weights.to(device)
+                auxiliary_weights=auxiliary_weights.to(device)
                 loss_fun=LossFunctions.ProbeNetLoss(alpha,beta,zeta,gamma,auxiliary_weights,verbose=False,many_to_one=MANY_TO_ONE)
 
             
             ###########################Model Training###########################
 
             #Setup learning rate scheduler if we are using one
-            steps_per_epoch=len(train_loader)*len(range(seq_chunk,train_data.fixed_seq_length[PLANE_NAME]+1,seq_chunk)) #Number of optimization steps we take in each epoch (used for OneCycleLR)
+            steps_per_epoch=len(train_loader)*len(range(seq_chunk,int(train_data.fixed_seq_length[PLANE_NAME])+1,seq_chunk)) #Number of optimization steps we take in each epoch (used for OneCycleLR)
 
             if lr_scheduler_name=='OneCycleLR':            
                 LR_scheduler=torch.optim.lr_scheduler.OneCycleLR(
@@ -522,14 +534,14 @@ if __name__=='__main__':
             plot_dir_name=os.path.join('figs', model_name_save)
             if not os.path.isdir(plot_dir_name):
                 os.mkdir(plot_dir_name)
-            utils.plotTrainingLoss(train_logger,save_file=plot_dir_name+'loss_vs_seqslice'+'.svg',seq_chunk_conversion=RESAMPLING_FREQ)
+            utils.plotTrainingLoss(train_logger,save_file=os.path.join(plot_dir_name,'loss_vs_seqslice.svg'),seq_chunk_conversion=RESAMPLING_FREQ)
 
             #Plot Train and Valid Translation Accuracy
-            utils.plotTrainValidAccuracies(train_logger,valid_logger,signal_type='trans_acc',save_file=plot_dir_name+'train_valid_transacc'+'.svg',
+            utils.plotTrainValidAccuracies(train_logger,valid_logger,signal_type='trans_acc',save_file=os.path.join(plot_dir_name,'train_valid_transacc.svg'),
                                         seq_chunk_conversion=RESAMPLING_FREQ)
             
             #Plot Train and Valid Quaternion Accuracy
-            utils.plotTrainValidAccuracies(train_logger,valid_logger,signal_type='quat_acc',save_file=plot_dir_name+'train_valid_quatacc'+'.svg',
+            utils.plotTrainValidAccuracies(train_logger,valid_logger,signal_type='quat_acc',save_file=os.path.join(plot_dir_name,'train_valid_quatacc.svg'),
                                         seq_chunk_conversion=RESAMPLING_FREQ)
             
             ###########################Model Testing###########################
@@ -545,7 +557,7 @@ if __name__=='__main__':
 
             checkpoint_model=torch.load(checkpoint_path) #Use best model on validation set for testing
             model.load_state_dict(checkpoint_model['model_state_dict'])
-            model.to(device)
+            model=model.to(device)
             test_logger={'quat_acc':{},'trans_acc':{},'img_SSIM':{},'img_CC':{},'img_MSE':{}} 
             batch_size_test=1
             seq_chunk_test=int(0.5*RESAMPLING_FREQ)
@@ -554,7 +566,7 @@ if __name__=='__main__':
                                             test_logger=test_logger,device=device,seq_len=train_data.fixed_seq_length[PLANE_NAME],
                                             model_type=model_type,input_data_modalities=INPUT_DATA_MODALITIES,model_name_save=model_name_save,many_to_one=MANY_TO_ONE)
             
-            utils.plotTestAccuracy_VsSeqLen(test_logger,save_file=plot_dir_name+'test_error_boxplot'+'.svg',
+            utils.plotTestAccuracy_VsSeqLen(test_logger,save_file=os.path.join(plot_dir_name,'test_error_boxplot.svg'),
                                         seq_chunk_conversion=RESAMPLING_FREQ)
             
             #######################Computing Stats########################
@@ -594,6 +606,9 @@ if __name__=='__main__':
             torch.cuda.empty_cache()
         
         ##############After Looping THrough All Values For This Parameter Pick Best And Print#################
+        if not currentparam_results_total: #We skipped all inner loops, so skip outer loop
+            print('No results collected for: '+str(looping_parameter_name))
+            continue
         #Sorts results in ascending error, pick one with lowest error
         param_results_sorted=sorted(currentparam_results_total,key=lambda x: x['combined_valid_acc_avg'])
         best_result=param_results_sorted[0]
