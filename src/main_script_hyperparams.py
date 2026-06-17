@@ -48,7 +48,6 @@ if LOG_MEMORY_USAGE:
 #Suppress warnings for InstanceNorm1D size flag (not an issue)
 warnings.filterwarnings("ignore",message="input's size at dim.*does not match num_features")
 
-
 ###########Function to initialize the model weights############################
 def initWeights(m):
     if isinstance(m,nn.Conv2d): #Init convolutional layers
@@ -70,8 +69,6 @@ def initWeights(m):
                 # Optional: Forget gate bias (for LSTM stability) => https://en.wikipedia.org/wiki/Weight_initialization
                 n = param.size(0)
                 param.data[n//4:n//2].fill_(1.0)
-
-
 
 ###########Main###########
 

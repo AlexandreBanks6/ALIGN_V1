@@ -12,13 +12,14 @@ import utils
 import time
 import json
 from sononet import SonoNet
+import optuna
 
 
 class ModelTrainer(nn.Module):
     def __init__(self,model,loss_fun,train_loader,valid_loader,optimizer,num_epochs,device,
                  seq_len,seq_chunk,input_data_modalities,verbose=False,
                  checkpoint_savedir='models',model_name_save='model',model_name_load='model',start_from_checkpoint=False,
-                 model_type='ALIGN',many_to_one=True,LR_scheduler=None):
+                 model_type='ALIGN',many_to_one=True,LR_scheduler=None,optuna_trial=None):
         super(ModelTrainer,self).__init__()
         self.model=model
         self.loss_fun=loss_fun
@@ -32,6 +33,7 @@ class ModelTrainer(nn.Module):
         self.input_data_modalities=input_data_modalities
         self.many_to_one=many_to_one
         self.LR_scheduler=LR_scheduler
+        self.optuna_trial=optuna_trial
 
         self.training_logger={'loss':{},'quat_acc':{},'trans_acc':{}} #We log as follows: metric type -> seq_slice -> epochs (where each element in metric type list for given seq_slice represents an epoch)
         self.valid_logger={'loss':{},'quat_acc':{},'trans_acc':{}} 
@@ -537,7 +539,7 @@ class ModelTrainer(nn.Module):
                         else:
                             pred_for_metrics=pred[:,-1:,:]
 
-                        valid_loss_epoch.append(loss.item()) #Collects losses just for this epoch
+                        #valid_loss_epoch.append(loss.item()) #Collects losses just for this epoch
 
                         #Unormalize the translation
                         unormalized_translation_pred=self.valid_loader.dataset.unormalizeTranslationOnGPU(pred_for_metrics[:,:,4:],plane_names,device=self.device) 
@@ -606,6 +608,21 @@ class ModelTrainer(nn.Module):
             
             if valid_loss_avg<self.best_valid_loss:
                 self.saveCheckpoint(epoch,valid_loss_avg,valid_trans_error_avg,valid_trans_error_std,valid_quat_error_avg,valid_quat_error_std)
+
+            #Add in optuna pruning
+            if self.optuna_trial is not None:
+                combined_metric = utils.combineDistanceMeasures(
+                    valid_trans_error_avg, valid_quat_error_avg
+                )
+                self.optuna_trial.report(combined_metric, epoch)
+                if self.optuna_trial.should_prune():
+                    # Save partial logs so the trial isn't a complete loss of information
+                    with open(self.train_logger_save_path, "w") as f:
+                        json.dump(self.training_logger, f)
+                    with open(self.valid_logger_save_path, "w") as f:
+                        json.dump(self.valid_logger, f)
+                    raise optuna.exceptions.TrialPruned()
+
             
             #Compute average training accuracies across all sequences for this epoch for the progress bar update
             train_trans_errors=[v for s in seq_slices for v in epoch_train['trans_acc'][s]] #Extracts the translation accuracies for this epoch (accuracies across all slices)
