@@ -320,7 +320,7 @@ if __name__=='__main__':
 
             # ########################Set the device to GPU if available#########################
             device = torch.device(0 if torch.cuda.is_available() else 'cpu')
-            #print('using device: '+str(device))
+            print('using device: '+str(device))
 
             #Set the stats of the dataset objects to tensors and GPU for unormalization
             train_data.castStatDictsToTensorAndDevice(device)

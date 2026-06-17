@@ -207,7 +207,7 @@ def TrainAndEvaluate(alpha, beta, zeta, gamma,
     for param in model.parameters():
         num_model_params += param.flatten().shape[0]
 
-    print("-This Model Has %d (Approximately %d Million) Parameters!" % (num_model_params, num_model_params//1e6))
+    #print("-This Model Has %d (Approximately %d Million) Parameters!" % (num_model_params, num_model_params//1e6))
     print("-------------------")
 
     ###############################Define Loss Function###############################
@@ -400,11 +400,11 @@ if __name__=='__main__':
 
     ####Best Hyperparameters from prior tests##########
     best_parameters={
-        'RESAMPLING_FREQ': 6.0,
-        'seq_chunk_time': 3.0,
-        'US_FRAMESIZE': (156,156),
-        'normalize_method_translation': 'lin',
-        'learning_rate': 1e-3,
+        'RESAMPLING_FREQ': 12.0, #18.0 is best but takes much longer to train, 12.0 second best
+        'seq_chunk_time': 3.5,
+        'US_FRAMESIZE': (128,128),
+        'normalize_method_translation': 'clip+lin',
+        'learning_rate': 0.0005,
         'lr_scheduler': 'OneCycleLR',
         'rnn_hidden_size': 128,
         'rnn_layers': 1,
@@ -413,6 +413,9 @@ if __name__=='__main__':
         'rnn_bias': True,
         'scale_rotation': None,        
     }
+    #5e-05_OneCycleLR (5.04 cm, 25.44 degrees)
+    #5e-5cosineannealing
+    #0.0001 CosineAnnealingLR
 
     ##########Setting up other params############
     PHANTOM_DATA_ROOT = os.path.join('..', '..', '..', 'Data', 'ALIGN_PhantomData')
