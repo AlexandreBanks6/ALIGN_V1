@@ -1,0 +1,80 @@
+[
+  {
+    "looping_parameter_name": "normalize_method_translation",
+    "looping_parameter_val": "lin",
+    "curr_parameters": {
+      "RESAMPLING_FREQ": 18.0,
+      "seq_chunk_time": 3.5,
+      "US_FRAMESIZE": [
+        128,
+        128
+      ],
+      "normalize_method_translation": "lin",
+      "learning_rate": 0.001,
+      "lr_scheduler": "OneCycleLR",
+      "rnn_hidden_size": 128,
+      "rnn_layers": 1,
+      "width_mult": 0.5,
+      "bn_momentum": 0.01,
+      "rnn_bias": true,
+      "scale_rotation": null
+    },
+    "valid_trans_acc_avg": 0.030616689395780366,
+    "valid_trans_acc_std": 0.024747531794787378,
+    "valid_quat_acc_avg": 23.875756290223862,
+    "valid_quat_acc_std": 8.611476758196435,
+    "combined_valid_acc_avg": 0.4503501396006492
+  },
+  {
+    "looping_parameter_name": "normalize_method_translation",
+    "looping_parameter_val": "stand",
+    "curr_parameters": {
+      "RESAMPLING_FREQ": 18.0,
+      "seq_chunk_time": 3.5,
+      "US_FRAMESIZE": [
+        128,
+        128
+      ],
+      "normalize_method_translation": "stand",
+      "learning_rate": 0.001,
+      "lr_scheduler": "OneCycleLR",
+      "rnn_hidden_size": 128,
+      "rnn_layers": 1,
+      "width_mult": 0.5,
+      "bn_momentum": 0.01,
+      "rnn_bias": true,
+      "scale_rotation": null
+    },
+    "valid_trans_acc_avg": 0.030148948969629902,
+    "valid_trans_acc_std": 0.029286148012010016,
+    "valid_quat_acc_avg": 25.215199046664768,
+    "valid_quat_acc_std": 9.416108525085662,
+    "combined_valid_acc_avg": 0.4625369085981641
+  },
+  {
+    "looping_parameter_name": "normalize_method_translation",
+    "looping_parameter_val": "clip+lin",
+    "curr_parameters": {
+      "RESAMPLING_FREQ": 18.0,
+      "seq_chunk_time": 3.5,
+      "US_FRAMESIZE": [
+        128,
+        128
+      ],
+      "normalize_method_translation": "clip+lin",
+      "learning_rate": 0.001,
+      "lr_scheduler": "OneCycleLR",
+      "rnn_hidden_size": 128,
+      "rnn_layers": 1,
+      "width_mult": 0.5,
+      "bn_momentum": 0.01,
+      "rnn_bias": true,
+      "scale_rotation": null
+    },
+    "valid_trans_acc_avg": 0.033655056471212044,
+    "valid_trans_acc_std": 0.02497881345897187,
+    "valid_quat_acc_avg": 21.923334492577446,
+    "valid_quat_acc_std": 9.051353684174869,
+    "combined_valid_acc_avg": 0.4466890096337991
+  }
+]
