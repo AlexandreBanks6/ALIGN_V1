@@ -96,7 +96,6 @@ if __name__=='__main__':
     # args=parser.parse_args()
     # PHANTOM_DATA_ROOT=args.data_dir
     PHANTOM_DATA_ROOT = os.path.join('..', '..', '..', 'Data', 'ALIGN_PhantomData')
-    PLANE_NAME='HC' #This is worst performing SP
     FIXED_SEQUENCE_LENGTH={'AC':10.0,'FL':16.0,'HC':18.0,'TCD':16.0} #in seconds
     POSE_TYPE='MOM_T_PROBE' #Options include: MOM_T_PROBE, MOM_T_APPENDAGE, PROBEINIT_T_PROBECURR, APPENDAGEINIT_T_APPENDAGECURR
 
@@ -111,13 +110,6 @@ if __name__=='__main__':
 
     ####Model Parameters#### 
     model_type='PROBENET' #(set to PROBENET_OLD for old probnet version)
-    INPUT_DATA_MODALITIES={
-        'is_quat':True,
-        'is_trans':True,
-        'is_force':False,
-        'is_gyro':False,
-        'is_accel':False
-    }   #Which input signals are passed to the model
     MANY_TO_ONE=True #If True, model predicts the final pose in a sequence
 
     ##############Random Seed and get the Test/Train/Valid Split##############
@@ -155,7 +147,7 @@ if __name__=='__main__':
 
     
     #####################Setting up Hyperparameters to loop through####################
-    PLANE_NAMES=['AC','FL','HC','TCD'] #The standard planes that we loop through
+    PLANE_NAMES=['AC','FL','HC','TCD'] #Vedanth does AC & FL, Alexandre does HC and TCD
 
     #The different input modalities that we loop through:
     INPUT_DATA_MODALITIES_CONFIG=[
@@ -163,11 +155,9 @@ if __name__=='__main__':
             {'is_quat': True,  'is_trans': True,  'is_force': True,  'is_gyro': False, 'is_accel': False},
             {'is_quat': True,  'is_trans': True,  'is_force': True,  'is_gyro': False,  'is_accel': True},
             {'is_quat': True,  'is_trans': True,  'is_force': True,  'is_gyro': True,  'is_accel': True},
-            ]
-    
-        #     {'is_quat': True,  'is_trans': True,  'is_force': False,  'is_gyro': True,  'is_accel': True},
-        #     {'is_quat': True,  'is_trans': True,  'is_force': False,  'is_gyro': False,  'is_accel': True},
-        # ]
+            {'is_quat': True,  'is_trans': True,  'is_force': False,  'is_gyro': True,  'is_accel': True},
+            {'is_quat': True,  'is_trans': True,  'is_force': False,  'is_gyro': False,  'is_accel': True},
+        ]
 
     all_ablation_results={} #Stores final aggregated results for all SP/modality combos
 
