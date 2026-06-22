@@ -15,6 +15,7 @@ import json
 from ignite.metrics import SSIM
 import os
 import random
+from sklearn.model_selection import KFold
 ###########Constants#########
 
 #APPENDAGE_T_PROBE_TRANSLATION=np.array([0.00335,0.16304,0])
@@ -558,6 +559,103 @@ def plotTestAccuracy_VsSeqLen(test_logger,save_file=None,trans_units='cm',seq_ch
         fig.savefig(save_file,format='svg',dpi=600)
     plt.close(fig)
 
+def plotValidAccuracy_VsSeqLen(valid_logger, save_file=None,
+                                trans_units='cm', seq_chunk_conversion=None):
+    '''
+    Plots validation accuracy vs. accumulated sequence length as boxplots.
+    Each box shows the distribution of epoch-averaged batch accuracies across
+    all training epochs for that sequence length.
+
+    Logger structure (from ModelTrainer.trainWithSeqSlices):
+        logger['quat_acc'][seq_slice] = [epoch1_batch_avg, epoch2_batch_avg, ...]
+        logger['trans_acc'][seq_slice] = [epoch1_batch_avg, epoch2_batch_avg, ...]
+        Keys are int in-memory, but become str after json.load() — both handled below.
+    '''
+
+    def sorted_int_keys(d):
+        return sorted(int(k) for k in d.keys())
+
+    def fetch_all(d, key_int):
+        # Boxplot needs [epoch1_val, epoch2_val, ...] not a single float
+        vals = d.get(key_int) or d.get(str(key_int))
+        if vals is None:
+            raise KeyError(f"Key {key_int} not found in logger dict (tried int and str)")
+        return vals  # full list of epoch averages
+
+    valid_quat_dict  = valid_logger['quat_acc']
+    valid_trans_dict = valid_logger['trans_acc']
+
+    valid_seq_lens  = sorted_int_keys(valid_quat_dict)
+
+    # Each element is a list of epoch values — correct input for boxplot
+    valid_quat_errs  = [fetch_all(valid_quat_dict,  s) for s in valid_seq_lens]
+    valid_trans_errs = [fetch_all(valid_trans_dict, s) for s in valid_seq_lens]
+
+    if trans_units == 'cm':
+        valid_trans_errs = [[v * 100 for v in epoch_vals] for epoch_vals in valid_trans_errs]
+
+    if seq_chunk_conversion is not None:
+        seq_lens_plot = [s / seq_chunk_conversion for s in valid_seq_lens]
+        seq_title     = 'Sequence Length (s)'
+    else:
+        seq_lens_plot = valid_seq_lens
+        seq_title     = 'Sequence Length (samples)'
+
+    fig, axs = plt.subplots(1, 2)
+    fig.set_size_inches(18.5, 10.5)
+    fig.suptitle('Validation Error vs Sequence Length', fontsize=14)
+
+    axs[0].boxplot(valid_quat_errs, positions=range(len(seq_lens_plot)), patch_artist=True)
+    axs[0].set_xticks(range(len(seq_lens_plot)))
+    axs[0].set_xticklabels(seq_lens_plot)
+    axs[0].set_title('Quaternion Error vs. Sequence Length')
+    axs[0].set_xlabel(seq_title)
+    axs[0].set_ylabel('Angular Error (deg)')
+
+    axs[1].boxplot(valid_trans_errs, positions=range(len(seq_lens_plot)), patch_artist=True)
+    axs[1].set_xticks(range(len(seq_lens_plot)))
+    axs[1].set_xticklabels(seq_lens_plot)
+    axs[1].set_title('Translation Error vs. Sequence Length')
+    axs[1].set_xlabel(seq_title)
+    axs[1].set_ylabel(f'Translation Error ({trans_units})')
+
+    plt.tight_layout()
+
+    if save_file is not None:
+        fig.savefig(save_file, format='svg', dpi=600)
+    plt.close(fig)
+
+
+def plotKFoldResults(fold_results,save_file,trans_means,quat_means,config_result,config_key):
+    fold_indices = [r['fold_idx'] for r in fold_results]
+    fig, axes = plt.subplots(1, 2, figsize=(18.5, 10.5))
+    fig.suptitle(f'{config_key} — {len(fold_results)}-Summary', fontsize=13)
+
+    for ax, vals, mean_val, std_val, title, ylabel in zip(
+        axes,
+        [trans_means * 100,                       quat_means                      ],
+        [config_result['trans_acc_mean'] * 100,   config_result['quat_acc_mean']  ],
+        [config_result['trans_acc_std']*100,config_result['quat_acc_std']],
+        ['Translation Error',                     'Quaternion Error'              ],
+        ['Error (cm)',                            'Error (degrees)'               ],
+    ):
+        ax.bar(fold_indices, vals, color='steelblue', alpha=0.7, label='Per-fold mean')
+        ax.axhline(mean_val, color='red', linewidth=2,
+                    label=f'K-fold mean = {mean_val:.2f}')
+        ax.axhspan(mean_val - std_val, mean_val + std_val,
+                    alpha=0.2, color='red',
+                    label=f'K-fold ±std = {std_val:.2f}')
+        ax.set_xlabel('Fold')
+        ax.set_ylabel(ylabel)
+        ax.set_title(title)
+        ax.set_xticks(fold_indices)
+        ax.legend(fontsize=8)
+
+    plt.tight_layout()
+    plt.savefig(save_file,format='svg', dpi=600)
+    plt.close(fig)
+
+
 def computeTestStats(test_logger,valid_trans_acc_avg,valid_trans_acc_std,valid_quat_acc_avg,valid_quat_acc_std,save_file=None,trans_units='cm'):
     quat_dict = test_logger['quat_acc']
     trans_dict = test_logger['trans_acc']
@@ -823,7 +921,8 @@ def quat_to_rot6d(q):
 
 #####################Function To Split Dataset Depending On User Preference###############
 
-def defineAndSplitDataset(train_split,validation_split,test_split,split_type='EQUALPROP_RANDOM',ignore_scans=None):
+def defineAndSplitDataset(train_split,validation_split,test_split,split_type='EQUALPROP_RANDOM',
+                          ignore_scans=None,k_folds=5,random_state=42,verbose=False):
     '''
     train_split + validation_split + test_split must sum to 1.0
     e.g. train_split=0.65, validation_split=0.25, test_split=0.10
@@ -832,12 +931,13 @@ def defineAndSplitDataset(train_split,validation_split,test_split,split_type='EQ
                         'BREECH_RANDOM', 'VERTEX_RANDOM','EQUALPROP_RANDOM'
 
     '''
-    #Enforce splits summing to 1
-    assert abs(train_split + validation_split + test_split - 1.0) < 1e-6, \
-        f"Splits must sum to 1.0, got {train_split + validation_split + test_split:.4f}"
-    
-    #For "PRESET" splits where test is hardcoded, this is fraction of validation data in remaining trainval pool
-    trainval_to_valid = validation_split / (train_split + validation_split)
+    if not split_type == 'EQUALPROP_RANDOM_KFOLD':
+        #Enforce splits summing to 1
+        assert abs(train_split + validation_split + test_split - 1.0) < 1e-6, \
+            f"Splits must sum to 1.0, got {train_split + validation_split + test_split:.4f}"
+        
+        #For "PRESET" splits where test is hardcoded, this is fraction of validation data in remaining trainval pool
+        trainval_to_valid = validation_split / (train_split + validation_split)
 
     breech_complete_dataset = [2, 3, 4, 5, 11, 12, 17, 18, 22, 23, 24, 25, 28, 29, 35, 38, 39, 40, 42, 43,
                                                 44, 50, 51, 52 ,53, 54, 55, 56, 57, 58, 59, 60, 62, 63, 68, 69, 70, 71, 72,
@@ -930,7 +1030,7 @@ def defineAndSplitDataset(train_split,validation_split,test_split,split_type='EQ
         train_scans = [x for x in vertex_randomized_trainval if x not in valid_scans]
         print("vertex randomized dataset active")
 
-    else: #This is randomized equal proportions dataset
+    elif split_type == 'EQUALPROP_RANDOM': #This is randomized equal proportions dataset
         
         #Split breech independently
         test_size_breech = int(len(breech_complete_dataset)*test_split)
@@ -960,6 +1060,27 @@ def defineAndSplitDataset(train_split,validation_split,test_split,split_type='EQ
         random.shuffle(train_scans)
         print("equal proportions randomized dataset active")
     
+    elif split_type == 'EQUALPROP_RANDOM_KFOLD': #Using K-fold cross validation, but equal proportion of both vertex and breech in each fold
+        breech_array=np.array(breech_complete_dataset)
+        vertex_array=np.array(vertex_complete_dataset)
+        kfold=KFold(n_splits=k_folds,shuffle=True,random_state=random_state)
+        folds = []
+
+        for (breech_train_idx,breech_val_idx), (vertex_train_idx,vertex_val_idx) in zip(kfold.split(breech_array),kfold.split(vertex_array)):
+            train_scans=breech_array[breech_train_idx].tolist() + vertex_array[vertex_train_idx].tolist()
+            valid_scans=breech_array[breech_val_idx].tolist() + vertex_array[vertex_val_idx].tolist()
+            random.shuffle(train_scans)
+            random.shuffle(valid_scans)
+            folds.append((train_scans,valid_scans))
+            if verbose:
+                print(f"Fold {len(folds)}/{k_folds}: "
+              f"Train -> {len(train_scans)} (B:{len(breech_train_idx)}, V:{len(vertex_train_idx)}) | "
+              f"Valid -> {len(valid_scans)} (B:{len(breech_val_idx)}, V:{len(vertex_val_idx)})")
+        
+        print(f"\nEqual proportions {k_folds}-fold cross-validation active")
+        return folds
+    
+
     return train_scans,valid_scans,test_scans
 
 
@@ -968,7 +1089,34 @@ def combineDistanceMeasures(trans,quat):
     return combined_dists
 
 
+def pooledStd(stds, ns):
+    """
+    Computes pooled standard deviation across k folds:
+        s_pooled = sqrt( sum((n_i - 1) * s_i^2) / (sum(n_i) - k) )
 
+    stds : array-like of per-fold standard deviations
+    ns   : array-like of per-fold sample counts (n_i)
+    """
+    stds = np.array(stds, dtype=float)
+    ns   = np.array(ns,   dtype=float)
+    numerator   = np.sum((ns - 1) * stds**2)
+    denominator = np.sum(ns) - len(ns)   # total_samples - k
+    if denominator <= 0:
+        return 0.0
+    return float(np.sqrt(numerator / denominator))
+
+
+def weightedMean(means, ns):
+    """
+    Weighted mean across folds — more correct than a simple mean of means
+    when fold validation set sizes differ (e.g. due to rejection in ALIGNDataset).
+
+    means : array-like of per-fold means
+    ns    : array-like of per-fold sample counts
+    """
+    means = np.array(means, dtype=float)
+    ns    = np.array(ns,    dtype=float)
+    return float(np.sum(ns * means) / np.sum(ns))
 
 
 
