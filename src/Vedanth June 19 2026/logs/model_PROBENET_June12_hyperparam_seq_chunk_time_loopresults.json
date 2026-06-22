@@ -1,0 +1,80 @@
+[
+  {
+    "looping_parameter_name": "seq_chunk_time",
+    "looping_parameter_val": 2.0,
+    "curr_parameters": {
+      "RESAMPLING_FREQ": 18.0,
+      "seq_chunk_time": 2.0,
+      "US_FRAMESIZE": [
+        156,
+        156
+      ],
+      "normalize_method_translation": "lin",
+      "learning_rate": 0.001,
+      "lr_scheduler": "OneCycleLR",
+      "rnn_hidden_size": 128,
+      "rnn_layers": 1,
+      "width_mult": 0.5,
+      "bn_momentum": 0.01,
+      "rnn_bias": true,
+      "scale_rotation": null
+    },
+    "valid_trans_acc_avg": 0.03415902843698859,
+    "valid_trans_acc_std": 0.02860693090515347,
+    "valid_quat_acc_avg": 24.868250330289204,
+    "valid_quat_acc_std": 11.518706589213064,
+    "combined_valid_acc_avg": 0.4826532638694574
+  },
+  {
+    "looping_parameter_name": "seq_chunk_time",
+    "looping_parameter_val": 3.0,
+    "curr_parameters": {
+      "RESAMPLING_FREQ": 18.0,
+      "seq_chunk_time": 3.0,
+      "US_FRAMESIZE": [
+        156,
+        156
+      ],
+      "normalize_method_translation": "lin",
+      "learning_rate": 0.001,
+      "lr_scheduler": "OneCycleLR",
+      "rnn_hidden_size": 128,
+      "rnn_layers": 1,
+      "width_mult": 0.5,
+      "bn_momentum": 0.01,
+      "rnn_bias": true,
+      "scale_rotation": null
+    },
+    "valid_trans_acc_avg": 0.03319807923916313,
+    "valid_trans_acc_std": 0.019864921252410184,
+    "valid_quat_acc_avg": 24.503592999776206,
+    "valid_quat_acc_std": 9.332143249472654,
+    "combined_valid_acc_avg": 0.47282266683880836
+  },
+  {
+    "looping_parameter_name": "seq_chunk_time",
+    "looping_parameter_val": 3.5,
+    "curr_parameters": {
+      "RESAMPLING_FREQ": 18.0,
+      "seq_chunk_time": 3.5,
+      "US_FRAMESIZE": [
+        156,
+        156
+      ],
+      "normalize_method_translation": "lin",
+      "learning_rate": 0.001,
+      "lr_scheduler": "OneCycleLR",
+      "rnn_hidden_size": 128,
+      "rnn_layers": 1,
+      "width_mult": 0.5,
+      "bn_momentum": 0.01,
+      "rnn_bias": true,
+      "scale_rotation": null
+    },
+    "valid_trans_acc_avg": 0.030364457621342607,
+    "valid_trans_acc_std": 0.025929844245476327,
+    "valid_quat_acc_avg": 24.39520568317837,
+    "valid_quat_acc_std": 9.072836023253338,
+    "combined_valid_acc_avg": 0.45465236961577515
+  }
+]

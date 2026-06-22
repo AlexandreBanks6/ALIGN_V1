@@ -13,6 +13,7 @@ import time
 import json
 from sononet import SonoNet
 import optuna
+import numpy as np
 
 
 class ModelTrainer(nn.Module):
@@ -668,6 +669,213 @@ class ModelTrainer(nn.Module):
 
         with open(self.valid_logger_save_path,"w") as f:
             json.dump(self.valid_logger,f)
+
+    
+    def validateWithImageMetrics(self):
+        '''
+        Runs a single validation pass computing image similarity metrics using the
+        best saved checkpoint. Should be called ONCE after trainWithSeqSlices() completes.
+
+        Mirrors modelTester.py logic but runs on the validation set.
+        Uses same seq_slices as the validation loop in trainWithSeqSlices:
+            range(seq_chunk, seq_len - seq_chunk + 1, seq_chunk)
+
+        Saves predictions_by_seq to stats/valid_pred_results/<model_name_save>.pt
+        Returns: valid_image_logger dict {'img_SSIM':{}, 'img_CC':{}, 'img_MSE':{}}
+                keyed by seq_slice, matching structure of test_logger in modelTester
+        '''
+
+        # ── Load best checkpoint (same model state that was checkpointed during training) ──
+        if not os.path.exists(self.checkpoint_savepath):
+            print(f'No checkpoint found at {self.checkpoint_savepath}, skipping image metrics...')
+            return None, None
+
+        checkpoint = torch.load(self.checkpoint_savepath)
+        self.model.load_state_dict(checkpoint['model_state_dict'])
+        self.model = self.model.to(self.device)
+        self.model.eval()
+
+        # Match the same seq_slices used in the validation loop of trainWithSeqSlices
+        seq_slices_valid = list(range(self.seq_chunk, int(self.seq_len) - self.seq_chunk + 1, self.seq_chunk))
+
+        # Mirrors predictions_by_seq structure from modelTester.py
+        predictions_by_seq = {
+            s: {
+                'pred':               [],
+                'target':             [],
+                'closest_us_frames':  [],
+                'final_us_frames':    [],
+                'quat_acc':           [],
+                'trans_acc':          [],
+                'ssim_val':           [],
+                'corr_val':           [],
+                'mse_val':            [],
+            }
+            for s in seq_slices_valid
+        }
+
+        # Separate logger for image metrics — kept apart from self.valid_logger
+        # which only holds loss/quat_acc/trans_acc from the training loop
+        valid_image_logger = {'img_SSIM': {}, 'img_CC': {}, 'img_MSE': {}}
+
+        with torch.no_grad():
+            pbar = tqdm(self.valid_loader, desc="Valid Image Metrics", leave=False, mininterval=1.0)
+            for data in pbar:
+
+                # ── Load batch (identical to validation loop in trainWithSeqSlices) ──
+                us_seq_full       = data['us_frames'].to(self.device, non_blocking=True)
+                pose_tensor_full  = data['pose'].to(self.device, non_blocking=True)
+                force_tensor_full = data['force'].to(self.device, non_blocking=True)
+                imu_tensor_full   = data['imu'].to(self.device, non_blocking=True)
+                pad_mask_full     = data['pad_mask'].to(self.device, non_blocking=True).bool().long()
+                plane_names       = data['plane_name']
+
+                valid_mask = (pose_tensor_full.abs().sum(dim=(1, 2)) > 1e-4)
+                if valid_mask.sum() == 0:
+                    continue
+
+                us_seq_full       = us_seq_full[valid_mask]
+                pose_tensor_full  = pose_tensor_full[valid_mask]
+                force_tensor_full = force_tensor_full[valid_mask]
+                imu_tensor_full   = imu_tensor_full[valid_mask]
+                pad_mask_full     = pad_mask_full[valid_mask]
+                valid_mask_indices = valid_mask.nonzero(as_tuple=True)[0].cpu().tolist()
+                plane_names       = [plane_names[i] for i in valid_mask_indices]
+
+                # Unormalize full pose tensor — needed by findClosestUSFrame to search
+                # over the full sequence for the frame closest to the predicted pose
+                unorm_trans_full = self.valid_loader.dataset.unormalizeTranslationOnGPU(
+                    pose_tensor_full[:, :, 4:], plane_names, device=self.device
+                )
+                pose_tensor_full_unorm = torch.cat(
+                    (pose_tensor_full[:, :, :4], unorm_trans_full), dim=2
+                )
+
+                target = pose_tensor_full[:, -1:, :]  # Always final pose of full sequence
+
+                for seq_slice in seq_slices_valid:
+
+                    # ── Slice inputs (cumulative from 0, matching valid loop) ──
+                    us_seq        = us_seq_full[:, 0:seq_slice, :, :, :]
+                    pose_tensor   = pose_tensor_full[:, 0:seq_slice, :]
+                    force_tensor  = force_tensor_full[:, 0:seq_slice, :]
+                    imu_tensor    = imu_tensor_full[:, 0:seq_slice, :]
+                    pad_mask      = pad_mask_full[:, 0:seq_slice]
+
+                    signal_components = []
+                    if self.input_data_modalities['is_quat']:
+                        signal_components.append(pose_tensor[:, :, :4])
+                    if self.input_data_modalities['is_trans']:
+                        signal_components.append(pose_tensor[:, :, 4:])
+                    if self.input_data_modalities['is_force']:
+                        signal_components.append(force_tensor)
+                    if self.input_data_modalities['is_gyro']:
+                        signal_components.append(imu_tensor[:, :, :3])
+                    if self.input_data_modalities['is_accel']:
+                        signal_components.append(imu_tensor[:, :, 3:])
+                    signal_seq = torch.cat(signal_components, dim=2).to(self.device)
+
+                    # ── Forward pass (identical to validation loop in trainWithSeqSlices) ──
+                    if self.model_type == 'ALIGN':
+                        hidden = torch.zeros(self.model.lstm_layers, us_seq.shape[0], self.model.lstm_hiddensize, device=self.device)
+                        memory = torch.zeros(self.model.lstm_layers, us_seq.shape[0], self.model.lstm_hiddensize, device=self.device)
+                        pred, _, _, _ = self.model(us_seq, signal_seq, hidden, memory, seq_slice, pad_mask)
+                    elif self.model_type == 'ALIGN_AUX':
+                        hidden = torch.zeros(self.model.lstm_layers, us_seq.shape[0], self.model.lstm_hiddensize, device=self.device)
+                        memory = torch.zeros(self.model.lstm_layers, us_seq.shape[0], self.model.lstm_hiddensize, device=self.device)
+                        pred, _, _, _ = self.model(us_seq, signal_seq, hidden, memory, seq_slice, pad_mask)
+                    elif self.model_type == 'PROBENET':
+                        pred, _, _ = self.model(us_seq, signal_seq, seq_slice, pad_mask, hidden_in=None)
+
+                    pred_for_metrics = pred if self.many_to_one else pred[:, -1:, :]
+
+                    # ── Unormalize pred and target ──
+                    unorm_trans_pred = self.valid_loader.dataset.unormalizeTranslationOnGPU(
+                        pred_for_metrics[:, :, 4:], plane_names, device=self.device
+                    )
+                    pred_new = torch.cat((pred_for_metrics[:, :, :4], unorm_trans_pred), dim=2)
+
+                    unorm_trans_target = self.valid_loader.dataset.unormalizeTranslationOnGPU(
+                        target[:, :, 4:], plane_names, device=self.device
+                    )
+                    target_new = torch.cat((target[:, :, :4], unorm_trans_target), dim=2)
+
+                    quat_acc, trans_acc = utils.calculateAccuracy(pred_new, target_new, avgbatch=True)
+                    quat_acc  = quat_acc.cpu().item()
+                    trans_acc = trans_acc.cpu().item()
+
+                    # ── Image similarity metrics (mirrors modelTester.py exactly) ──
+                    closest_us_frames = utils.findClosestUSFrame(
+                        us_seq_full, pose_tensor_full_unorm, pred_new, pad_mask_full.bool()
+                    )
+                    final_us_frames = us_seq_full[:, -1:, :, :, :].squeeze(1)  # (B,C,H,W)
+
+                    ssim_val, corr_val, mse_val = utils.computeImageStats(
+                        closest_us_frames, final_us_frames, self.device, avgbatch=True
+                    )
+                    ssim_val = ssim_val.cpu().item()
+                    corr_val = corr_val.cpu().item()
+                    mse_val  = mse_val.cpu().item()
+
+                    utils.logMetric(valid_image_logger, 'img_SSIM', seq_slice, ssim_val)
+                    utils.logMetric(valid_image_logger, 'img_CC',   seq_slice, corr_val)
+                    utils.logMetric(valid_image_logger, 'img_MSE',  seq_slice, mse_val)
+
+                    predictions_by_seq[seq_slice]['pred'].append(pred_new.cpu())
+                    predictions_by_seq[seq_slice]['target'].append(target_new.cpu())
+                    predictions_by_seq[seq_slice]['closest_us_frames'].append(closest_us_frames.cpu())
+                    predictions_by_seq[seq_slice]['final_us_frames'].append(final_us_frames.cpu())
+                    predictions_by_seq[seq_slice]['quat_acc'].append(quat_acc)
+                    predictions_by_seq[seq_slice]['trans_acc'].append(trans_acc)
+                    predictions_by_seq[seq_slice]['ssim_val'].append(ssim_val)
+                    predictions_by_seq[seq_slice]['corr_val'].append(corr_val)
+                    predictions_by_seq[seq_slice]['mse_val'].append(mse_val)
+
+        # ── Concatenate tensors across batches for each slice ──
+        for seq_slice in seq_slices_valid:
+            store = predictions_by_seq[seq_slice]
+            if store['pred']:
+                store['pred']              = torch.cat(store['pred'],              dim=0)
+                store['target']            = torch.cat(store['target'],            dim=0)
+                store['closest_us_frames'] = torch.cat(store['closest_us_frames'], dim=0)
+                store['final_us_frames']   = torch.cat(store['final_us_frames'],   dim=0)
+
+        # ── Save to stats/valid_pred_results/ (separate from test results) ──
+        save_dir  = os.path.join('stats', 'valid_pred_results')
+        os.makedirs(save_dir, exist_ok=True)
+        save_path = os.path.join(save_dir, self.model_name_save + '.pt')
+        num_val = 0
+        while os.path.exists(save_path):
+            save_path = os.path.join(save_dir, self.model_name_save + '_' + str(num_val) + '.pt')
+            num_val += 1
+        torch.save(predictions_by_seq, save_path)
+        #print(f'Saved validation predictions to {save_path}')
+
+        # -- Aggregate image metrics across all slices and batches --
+        # Mirrors how trans/quat aggregation works in trainWithSeqSlices:
+        #   valid_trans_errors = [v for s in seq_slices_valid for v in epoch_valid['trans_acc'][s]]
+        def _agg(metric_key):
+            all_vals = [
+                v for s in seq_slices_valid
+                for v in (valid_image_logger[metric_key].get(s)
+                        or valid_image_logger[metric_key].get(str(s))
+                        or [])
+            ]
+            if not all_vals:
+                return None, None
+            return float(np.mean(all_vals)), float(np.std(all_vals))
+
+        ssim_avg, ssim_std = _agg('img_SSIM')
+        cc_avg,   cc_std   = _agg('img_CC')
+        mse_avg,  mse_std  = _agg('img_MSE')
+
+        image_metrics_agg = {
+            'ssim_avg': ssim_avg, 'ssim_std': ssim_std,
+            'cc_avg':   cc_avg,   'cc_std':   cc_std,
+            'mse_avg':  mse_avg,  'mse_std':  mse_std,
+        }
+
+        return valid_image_logger,image_metrics_agg
 
 
 
