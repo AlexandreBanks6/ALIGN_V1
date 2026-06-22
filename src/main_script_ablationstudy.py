@@ -105,8 +105,8 @@ if __name__=='__main__':
     base_model_name_load='model_PROBENET_June22'
 
     ####Data Loader Parameters####
-    n_epochs=2
-    batch_size=2
+    n_epochs=125
+    batch_size=4
     k_folds=5 #We are doing 5-fold cross validation for final ablation study
 
     ####Model Parameters#### 
