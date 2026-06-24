@@ -100,8 +100,8 @@ if __name__=='__main__':
     POSE_TYPE='MOM_T_PROBE' #Options include: MOM_T_PROBE, MOM_T_APPENDAGE, PROBEINIT_T_PROBECURR, APPENDAGEINIT_T_APPENDAGECURR
 
     ####Checkpoint Save/Load Names####
-    base_model_name_save='model_PROBENET_June22' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
-    base_model_name_load='model_PROBENET_June22'
+    base_model_name_save='model_PROBENET_June24' #!!!!!!!!!!!!!!!!!Make sure to change these before running (the name of the parameter we are looping on is automatically added in for loop)!!!!!!!!!!!!!!!!!!
+    base_model_name_load='model_PROBENET_June24'
 
     ####Data Loader Parameters####
     n_epochs=125
