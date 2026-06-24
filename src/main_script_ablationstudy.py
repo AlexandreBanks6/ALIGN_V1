@@ -105,7 +105,7 @@ if __name__=='__main__':
 
     ####Data Loader Parameters####
     n_epochs=125
-    batch_size=4
+    batch_size=2
     k_folds=5 #We are doing 5-fold cross validation for final ablation study
 
     ####Model Parameters#### 
@@ -131,8 +131,8 @@ if __name__=='__main__':
         'seq_chunk_time': 2.0,
         'US_FRAMESIZE': (128,128),
         'normalize_method_translation': 'clip+lin',
-        'learning_rate': 0.001,
-        'lr_scheduler': 'CosineAnnealingLR',
+        'learning_rate': 0.0005,
+        'lr_scheduler': 'OneCycleLR',
         'rnn_hidden_size': 32,
         'rnn_layers': 1,
         'width_mult': 0.5,
@@ -147,7 +147,7 @@ if __name__=='__main__':
 
     
     #####################Setting up Hyperparameters to loop through####################
-    PLANE_NAMES=['AC','FL','HC','TCD'] #Vedanth does AC & FL, Alexandre does HC and TCD
+    PLANE_NAMES=['TCD','HC'] #Vedanth does AC & FL, Alexandre does HC and TCD
 
     #The different input modalities that we loop through:
     INPUT_DATA_MODALITIES_CONFIG=[
